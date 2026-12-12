@@ -1,0 +1,227 @@
+"""Pairing, ownership and live status for Evolution Tech ET-102M."""
+
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from leader import MODES, Gap, Leader
+from mapping import aligned, build_mapping
+
+ROOT = Path(__file__).resolve().parent
+STATE = Path.home() / ".local/state/evolution-tech"
+CONFIG = Path.home() / ".config/evolution-tech/hd.json"
+STATUS = STATE / "hd-status.json"
+STOP = STATE / "STOP"
+SIDES = ("left", "right")
+XML = ROOT / "vendor/i2rt/robot_models/arm/yam/v1/yam.xml"
+model = ET.parse(XML)
+LIMITS = [
+    list(map(float, model.find(f".//joint[@name='joint{i}']").get("range").split()))
+    for i in range(1, 7)
+]
+
+
+def save(path, data):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as temp:
+        json.dump(data, temp, allow_nan=False, indent=2)
+    os.replace(temp.name, path)
+
+
+def report(mode, state, sides):
+    save(STATUS, dict(schema=1, timestamp=time.time(), stamp=time.monotonic(),
+                      session=os.environ.get("ET_SESSION_ID", ""), mode=mode, state=state, sides=sides))
+
+
+@contextlib.contextmanager
+def lock(path):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with os.fdopen(os.open(path, os.O_NOFOLLOW | os.O_CREAT | os.O_RDWR, 0o600), "r+") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("Hardware busy. Stop the other session before starting.")
+        yield
+
+
+def inventory():
+    ports = {}
+    for p in Path("/dev/serial/by-path").glob("*"):
+        if p.is_char_device() and re.fullmatch(r"tty(USB|ACM)\d+", p.resolve().name):
+            ports[str(p)] = str(p.resolve())
+    cans = {}
+    for c in Path("/sys/class/net").glob("*"):
+        if (c / "device").exists() and (c / "type").read_text().strip() == "280":
+            dev = (c / "device").resolve()
+            for parent in (dev, *dev.parents):
+                if (parent / "idVendor").exists():
+                    serial = parent / "serial"
+                    if serial.exists():
+                        cans[c.name] = serial.read_text().strip()
+                    break
+    return ports, cans
+
+
+def unique_ports(ports):
+    """Present one conventional by-path alias per tty, keeping others usable."""
+    choices = {}
+    for path, tty in sorted(ports.items(), key=lambda item: (len(item[0]), item[0])):
+        choices.setdefault(tty, path)
+    return {path: tty for tty, path in choices.items()}
+
+
+def identity(cfg):
+    ports, cans = inventory()
+    if cfg["port"] not in ports:
+        raise ValueError("Paired USB path not present. Check the leader USB or pair again.")
+    serial = cfg["can_serial"]
+    if not re.fullmatch("[A-Za-z0-9_.-]{2,80}", serial) or list(cans.values()).count(serial) != 1:
+        raise ValueError("A unique USB-CAN serial is required. Check cabling and adapter labels.")
+    if cfg["button"] not in MODES:
+        raise ValueError("Verify the ID 7 board type")
+    return ports[cfg["port"]], next(c for c in cans if cans[c] == serial)
+
+
+def ready_can(channel):
+    result = subprocess.check_output(["ip", "-details", "-json", "link", "show", "dev", channel])
+    link = json.loads(result)[0]
+    data = link["linkinfo"]["info_data"]
+    bitrate = data.get("bitrate", data.get("bittiming", {}).get("bitrate"))
+    if "UP" not in link["flags"] or bitrate != 1000000 or data.get("state") != "ERROR-ACTIVE":
+        raise ValueError(f"{channel} must be UP, ERROR-ACTIVE and 1000000 bit/s")
+    for path in Path("/proc/net/can").glob("rcvlist_*"):
+        for line in path.read_text().splitlines():
+            cells = line.split()
+            if cells and cells[0] in (channel, "any") and len(cells) >= 7:
+                raise RuntimeError(f"CAN reader on {channel} or all channels. Close other CAN tools.")
+
+
+def digest(c):
+    content = {
+        "contract": "ET-102M.v2",
+        "profile": {key: value for key, value in c.items() if key != "verified"},
+    }
+    return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+
+
+def mapping(cfg, trial):
+    return build_mapping(dict(cfg, accepted=(cfg.get("verified") == digest(cfg))), LIMITS, trial)
+
+
+def stable(leader):
+    arr = [leader.read() for _ in range(18)]
+    for i, values in enumerate(zip(*(v["angles_deg"] for v in arr))):
+        if max(values) - min(values) > 1:
+            raise ValueError(f"ID {i} moved during capture. Repeat with a steady hand.")
+    if any(a["button_raw"] is not None and abs(a["button_raw"] - 180) <= 5 for a in arr):
+        raise ValueError("Unlock ID 7 before capturing.")
+    return arr[-1]
+
+
+def pair(args, config):
+    cfg = dict(
+        side=args.side,
+        port=args.port,
+        can_serial=args.can_serial,
+        button=args.button,
+        signs=[-1, 1, -1, -1, 1, -1],
+        order=list(range(6)),
+    )
+    tty, channel = identity(cfg)
+    for side, other in config.items():
+        if side != args.side and (
+            os.path.realpath(other["port"]) == tty or other["can_serial"] == args.can_serial
+        ):
+            raise ValueError("Duplicate channel or leader. Verify physical left/right.")
+    print(f"Pairing {args.side} on {tty} and {channel}. No YAM commands. ID 7 mode {args.button}.")
+    with contextlib.closing(Leader(cfg["port"], args.button)) as leader:
+        for step in (
+            "CLOSED, arm folded to match YAM zero",
+            "comfortably open",
+            "fully open",
+            "closed again",
+        ):
+            input(f"Keep the arm folded and the handle {step}. Hold steady and press Enter. ")
+            sample = stable(leader)
+            a = sample["angles_deg"]
+            if not cfg.get("reference_deg"):
+                cfg.update(reference_deg=a[:6], grip_deg=[])
+            if max(abs(x - y) for x, y in zip(cfg["reference_deg"], a)) > 3:
+                raise ValueError("Keep arm joints stationary during handle calibration.")
+            if len(cfg["grip_deg"]) < 3:
+                cfg["grip_deg"].append(a[6])
+            else:
+                aligned(cfg, sample)
+            print("Leader IDs 0–6 in degrees", a)
+    mapping(cfg, True)
+    if (
+        input(f"Type {args.side} to replace the pairing and invalidate its previous trial. ")
+        != args.side
+    ):
+        raise ValueError("Pairing cancelled")
+    if identity(cfg) != (tty, channel):
+        raise RuntimeError("Hardware changed during calibration. Repeat pairing.")
+    config[args.side] = cfg
+    save(CONFIG, config)
+    print("Saved", CONFIG, "Run check, then trial.")
+
+
+def check(config, seconds):
+    stats = {}
+    seen_ports = set()
+    seen_buses = set()
+    with contextlib.ExitStack() as stack:
+        leaders = {}
+        for side, cfg in config.items():
+            tty, channel = identity(cfg)
+            if tty in seen_ports or channel in seen_buses:
+                raise ValueError("Duplicate left/right USB or CAN assignment")
+            seen_ports.add(tty)
+            seen_buses.add(channel)
+            ready_can(channel)
+            mapping(cfg, True)
+            leaders[side] = stack.enter_context(contextlib.closing(Leader(cfg["port"], cfg["button"])))
+            stats[side] = leaders[side].stats
+        deadline, due = time.monotonic() + seconds, 0.0
+        while time.monotonic() < deadline:
+            for side, leader in leaders.items():
+                try:
+                    sample = leader.read()
+                    if leader.mode != "off":
+                        locked = leader.decoder.update(sample["button_raw"], time.monotonic())
+                        stats[side]["button"] = "locked" if locked else "unlocked"
+                    stats[side]["state"] = "reading"
+                except Gap:
+                    stats[side]["state"] = "gap"
+                except Exception as exc:
+                    stats[side].update(state="error", error=str(exc))
+                    report("check", "error", stats)
+                    raise
+            if time.monotonic() > due:
+                report("check", "reading", stats)
+                for side, s in stats.items():
+                    print(
+                        side,
+                        s["angles_deg"],
+                        "button",
+                        s["button"],
+                        "missing counts",
+                        s["missing_counts"],
+                        flush=True,
+                    )
+                due = time.monotonic() + 0.25
+        for s in stats.values():
+            s["state"] = "complete" if s["samples"] == s["complete"] else "gap"
+        passed = all(s["state"] == "complete" for s in stats.values())
+        report("check", "complete" if passed else "gap", stats)
+        print(json.dumps(stats, indent=2))
+        if not passed:
+            raise RuntimeError("Incomplete leader samples. Inspect the indicated link before enabling.")

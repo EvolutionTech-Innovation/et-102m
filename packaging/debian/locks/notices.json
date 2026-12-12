@@ -1,0 +1,42 @@
+[
+  {
+    "filename": "GPL-3.txt",
+    "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+    "url": "Debian common-licenses/GPL-3"
+  },
+  {
+    "filename": "PyOpenGL.txt",
+    "sha256": "d37ec6e00a4f88bf80ec0b7b3b9dbea88534c1c66c2f529dc64c7c02e07a6a1b",
+    "url": "https://files.pythonhosted.org/packages/6f/16/912b7225d56284859cd9a672827f18be43f8012f8b7b932bc4bd959a298e/pyopengl-3.1.10.tar.gz#pyopengl-3.1.10/license.txt"
+  },
+  {
+    "filename": "glfw-native.txt",
+    "sha256": "149704059b5d0bf551637e50042dd4de9c2cae921021f6636298911e3a5f9462",
+    "url": "https://raw.githubusercontent.com/glfw/glfw/3.4/LICENSE.md"
+  },
+  {
+    "filename": "libyaml.txt",
+    "sha256": "c40112449f254b9753045925248313e9270efa36d226b22d82d4cc6c43c57f29",
+    "url": "https://raw.githubusercontent.com/yaml/libyaml/0.2.6/License"
+  },
+  {
+    "filename": "lz4-native.txt",
+    "sha256": "8b58c446121a109ccf32edc094bba3010a3d85e4ee3702950db55e4d3e87736c",
+    "url": "https://raw.githubusercontent.com/lz4/lz4/v1.9.4/lib/LICENSE"
+  },
+  {
+    "filename": "mcap.txt",
+    "sha256": "da11235665c17d4c1634072dae92b8ba1b38d6fdde2ccf19a6bbede33253f58d",
+    "url": "https://raw.githubusercontent.com/foxglove/mcap/main/LICENSE"
+  },
+  {
+    "filename": "pyserial.txt",
+    "sha256": "f91cb9813de6a5b142b8f7f2dede630b5134160aedaeaf55f4d6a7e2593ca3f3",
+    "url": "https://files.pythonhosted.org/packages/1e/7d/ae3f0a63f41e4d2f6cb66a5b57197850f919f59e558159a4dd3a818f5082/pyserial-3.5.tar.gz#pyserial-3.5/LICENSE.txt"
+  },
+  {
+    "filename": "zstd-native.txt",
+    "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8",
+    "url": "https://raw.githubusercontent.com/facebook/zstd/v1.5.7/LICENSE"
+  }
+]

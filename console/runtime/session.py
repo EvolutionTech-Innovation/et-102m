@@ -1,0 +1,661 @@
+"""Supervised, local ET-102M session. No remote commands or automatic restarts."""
+
+import contextlib
+import multiprocessing as mp
+import os
+import signal
+import sys
+import time
+from types import SimpleNamespace
+
+from equipment import (
+    CONFIG,
+    ROOT,
+    STATE,
+    STOP,
+    aligned,
+    digest,
+    identity,
+    lock,
+    mapping,
+    ready_can,
+    report,
+    save,
+    stable,
+)
+from leader import Gap, Leader, level, status
+from mapping import ChangedDuringGap, FollowerTarget, ResumeCheck, vector
+from motion import ActionToken, ParkTrajectory
+from commissioning import TrialEvidence, confirmed
+
+sys.path.insert(0, str(ROOT / "vendor"))
+
+
+def log(*args, **kwargs):
+    # A closed terminal must never skip the second side during shutdown.
+    with contextlib.suppress(OSError, ValueError):
+        print(*args, **kwargs)
+
+
+class Flag:
+    """Single-direction, shared byte. Killing a worker cannot strand a flag mutex."""
+
+    def __init__(self, ctx):
+        self.value = ctx.RawValue("B", 0)
+
+    def set(self):
+        self.value.value = 1
+
+    def clear(self):
+        self.value.value = 0
+
+    def is_set(self):
+        return self.value.value == 1
+
+    def wait(self, seconds):
+        deadline = time.monotonic() + seconds
+        while not self.is_set() and time.monotonic() < deadline:
+            time.sleep(min(0.005, seconds))
+        return self.is_set()
+
+
+def disable(cfg, channel):
+    from i2rt.motor_drivers.dm_driver import DMSingleMotorCanInterface
+
+    from equipment import inventory
+
+    serials = inventory()[1]
+    if (
+        serials.get(channel) != cfg["can_serial"]
+        or list(serials.values()).count(cfg["can_serial"]) != 1
+    ):
+        raise RuntimeError("USB-CAN identity changed. Use hardware stop NOW.")
+    link = DMSingleMotorCanInterface(channel=channel)
+    failed = []
+    try:
+        for sid in range(1, 8):
+            try:
+                link.motor_off(sid)
+            except Exception:
+                failed.append(sid)
+    finally:
+        link.close()
+    if failed:
+        raise RuntimeError(f"No disable reply {channel} IDs {failed}. Use hardware stop NOW.")
+    log(channel, "disable requests returned for all seven motors. Verify physically.", flush=True)
+
+
+def read_yam(robot, st):
+    if not robot._server_thread.is_alive():
+        raise RuntimeError("Follower control thread stopped")
+    data = robot.get_telemetry()
+    previous = st.get("yam", {})
+    seq = data["sequence"]
+    stamp = data["monotonic_ns"]
+    if not 0 <= time.monotonic_ns() - stamp < 100_000_000:
+        raise RuntimeError("CAN feedback expired")
+    if previous:
+        if seq < previous["sequence"] or stamp < previous["monotonic_ns"]:
+            raise RuntimeError("Follower sequence rolled back")
+        if (seq == previous["sequence"]) != (stamp == previous["monotonic_ns"]):
+            raise RuntimeError("Follower sequence and time disagree")
+    st["yam"] = dict(
+        monotonic_ns=stamp,
+        position=vector(data["position"]),
+        sequence=data["sequence"],
+        temperature_c=[max(a, b) for a, b in zip(vector(data["temp_mos"]), vector(data["temp_rotor"]))],
+    )
+    if max(st["yam"]["temperature_c"]) >= 55:
+        raise RuntimeError("YAM thermal guard. Stop and allow to cool.")
+    return st["yam"]["position"]
+
+
+def read_return_input(leader, last):
+    if leader.goal is not None or leader.decoder.locked:
+        raise RuntimeError("Unlock the leader before returning")
+    sample = leader.read()  # Monitor the switch without actuating any leader joint.
+    before, after = last["button_raw"], sample["button_raw"]
+    if (before is None) != (after is None) or before is not None and level(before) != level(after):
+        raise RuntimeError("Leader button changed during return")
+
+
+def resume_veto(motion):
+    return motion and motion.resume.value and motion.veto.value == motion.resume.value
+
+
+def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, parent):
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    st = status(cfg["button"])
+    leader = robot = None
+    code = 0
+
+    def stopping():
+        return stop.is_set() or os.getppid() != parent or STOP.exists()
+
+    def guard():
+        if stopping() or STOP.exists():
+            raise RuntimeError("Cancelled during YAM startup")
+        if not powered.is_set():
+            if identity(cfg)[1] != channel:
+                raise RuntimeError("CAN identity changed before enable")
+            aligned(cfg, stable(leader))
+            if stopping() or STOP.exists():
+                raise RuntimeError("Start cancelled")
+            powered.set()
+
+    try:
+        import numpy as np
+        from i2rt.motor_drivers import dm_driver
+        from i2rt.robots.get_robot import get_yam_robot
+
+        dm_driver.startup_guard = guard
+        matrix = mapping(cfg, trial)
+        paired = identity(cfg)
+        if paired[1] != channel:
+            raise RuntimeError("CAN identity changed")
+        ready_can(channel)
+        leader = Leader(cfg["port"], cfg["button"])
+        st = leader.stats
+        aligned(cfg, stable(leader))
+        st.update(state="calibrating", tested=[], lock_cycles=0, parked=False)
+        pipe.send(st)
+        robot = get_yam_robot(channel=channel, zero_gravity_mode=False, enable_auto_recovery=False)
+        seed = read_yam(robot, st)
+        control = FollowerTarget(matrix, seed)
+        aligned(cfg, stable(leader))
+        ready.set()
+        while not stopping() and not run.wait(0.02):
+            read_yam(robot, st)
+        if not stopping():
+            aligned(cfg, stable(leader))
+        entry = read_yam(robot, st)
+        motion = getattr(pause, "motion", None)
+        path = None
+        checker = None
+        request_seen = released = 0
+
+        def verify_identity():
+            if identity(cfg) != paired or not os.path.samestat(
+                os.stat(cfg["port"]), os.fstat(leader.serial.fileno())
+            ):
+                raise RuntimeError("Original paired devices changed; stop and pair again")
+
+        due = 0.0
+        last_grip = None
+        evidence = TrialEvidence(matrix) if trial else None
+        while not stopping():
+            actual = read_yam(robot, st)
+            if motion and motion.park.is_set():
+                if pause.is_set() or control.gap is not None or control.last is None:
+                    raise RuntimeError(
+                        "Input fault while returning; stopping without further motion"
+                    )
+                if path is None:
+                    verify_identity()
+                read_return_input(leader, control.last)
+                actual = read_yam(robot, st)
+                now = time.monotonic()
+                if path is None:
+                    path = ParkTrajectory(matrix, entry, actual, st["command"], now)
+                q, arrived = path.tick(actual, st["yam"]["sequence"], now)
+                if not stopping() and not pause.is_set():
+                    robot.command_joint_pos(np.asarray(q, dtype=float))
+                    st.update(state="parking", command=q, at_entry=arrived)
+            elif motion and (
+                pause.is_set()
+                or checker is not None
+                or motion.resume.value
+                and motion.resume.value != released
+            ):
+                request = motion.resume.value
+                st.update(state="paused", resume_aligned=False, resume_ready=0)
+                if request != request_seen:
+                    request_seen = request
+                    checker = None
+                    if request:
+                        verify_identity()
+                if resume_veto(motion):
+                    pause.set()
+                    time.sleep(0.01)
+                else:
+                    try:
+                        sample = leader.read()
+                    except Gap as exc:
+                        reason = str(exc)
+                    else:
+                        # Device identity, CAN and thermal errors terminate the session.
+                        actual = read_yam(robot, st)
+                        seq = st["yam"]["sequence"]
+                        reason = None
+                        try:
+                            if checker is None:
+                                checker = ResumeCheck(control)
+                            if request and motion.commit.value == request:
+                                if checker.accepted is None:
+                                    verify_identity()
+                                checker.commit(sample, actual, seq, leader.decoder.locked)
+                                st["resume_committed"] = request
+                                if (
+                                    motion.release.value == request
+                                    and not pause.is_set()
+                                    and not resume_veto(motion)
+                                    and motion.resume.value == request
+                                ):
+                                    checker.release(time.monotonic())
+                                    checker = None
+                                    released = request
+                                    st.update(state="resumed", resume_done=request, error="")
+                                    last_grip = None
+                            elif checker.observe(sample, actual, seq, leader.decoder.locked):
+                                st.update(resume_aligned=True, resume_ready=request)
+                        except ValueError as exc:
+                            reason = str(exc)
+                    if reason:
+                        checker = None
+                        st.update(error=reason)
+                        if request and motion.resume.value == request:
+                            motion.veto.value = request
+                            st["resume_rejected"] = request
+                            pause.set()
+            elif pause.is_set():
+                st["state"] = "paused"
+                time.sleep(0.02)
+            else:
+                try:
+                    sample = leader.read()
+                    if not control.last:
+                        aligned(cfg, sample)
+                    if control.gap and not control.gap.can_retry(time.monotonic()):
+                        pause.set()
+                        continue
+                    if (
+                        stopping()
+                        or pause.is_set()
+                        or resume_veto(motion)
+                        or (motion and motion.park.is_set())
+                    ):
+                        continue
+                    q = control.step(sample, leader.apply_button, time.monotonic())
+                    if (
+                        q is not None
+                        and not stopping()
+                        and not pause.is_set()
+                        and not resume_veto(motion)
+                        and not (motion and motion.park.is_set())
+                    ):
+                        # Revalidate after waiting for a serial response or a lock release.
+                        actual = read_yam(robot, st)
+                        if time.monotonic() - control.t >= 0.1:
+                            raise ChangedDuringGap("Control decision expired before dispatch")
+                        if (
+                            stopping()
+                            or pause.is_set()
+                            or resume_veto(motion)
+                            or (motion and motion.park.is_set())
+                        ):
+                            continue
+                        robot.command_joint_pos(np.asarray(q, dtype=float))
+                        st.update(state="running", limited_axes=control.limited, command=q)
+                        if evidence:
+                            evidence.observe(
+                                sample, q, actual, st["yam"]["sequence"], leader.decoder.locked
+                            )
+                            st.update(evidence.export())
+                        if trial or control.closing or actual[6] < 0.1 or actual[6] > 0.9:
+                            if abs(q[6] - actual[6]) > 0.35:
+                                if last_grip is None:
+                                    last_grip = time.monotonic()
+                                if time.monotonic() - last_grip > 1.0:
+                                    raise RuntimeError(
+                                        "Gripper tracking error. Inspect travel and zero with support."
+                                    )
+                            else:
+                                last_grip = None
+                        else:
+                            last_grip = None
+                except ChangedDuringGap as exc:
+                    st.update(state="paused", error=str(exc))
+                    pause.set()
+                except Gap as exc:
+                    control.missing(exc, time.monotonic())
+                    st["state"] = "gap"
+                    if not control.gap.can_retry(time.monotonic()):
+                        pause.set()
+            if time.monotonic() >= due:
+                pipe.send(st)
+                due = time.monotonic() + 0.15
+    except BaseException as exc:
+        st.update(state="error", error=str(exc) or type(exc).__name__)
+        log(side, st["error"], file=sys.stderr, flush=True)
+        stop.set()
+        code = 1
+    finally:
+        if leader:
+            try:
+                leader.release()
+            except Exception as exc:
+                log(side, "Leader release failed. Support and power off.", exc, flush=True)
+                code = 1
+            finally:
+                with contextlib.suppress(Exception):
+                    leader.close()
+        with contextlib.suppress(Exception):
+            pipe.send(st)
+        if robot:
+            try:
+                robot.close()
+            except Exception as exc:
+                log(side, "YAM close error", exc, flush=True)
+                code = 1
+        if os.getppid() != parent and powered.is_set():
+            if not robot:
+                with contextlib.suppress(Exception):
+                    dm_driver.active_chain.close()
+            with contextlib.suppress(Exception):
+                disable(cfg, channel)
+        # A vendor constructor can raise after launching its internal threads.
+        # End this isolated process before supervisor-side motor_off.
+        os._exit(code)
+
+
+def start(mode, selected, config, *, expected_channels=None):
+    trial = mode == "trial"
+    channels = {}
+    ttys = set()
+    STOP.unlink(missing_ok=True)
+    with contextlib.ExitStack() as stack:
+        for side, cfg in selected.items():
+            if cfg.get("side") != side:
+                raise RuntimeError("Side binding missing or changed. Repeat pair and trial.")
+            tty, ch = identity(cfg)
+            if expected_channels is not None and expected_channels.get(side) != ch:
+                raise RuntimeError("Hardware changed since the adaptive plan. Review a new plan.")
+            if tty in ttys or ch in channels.values():
+                raise RuntimeError("Duplicate left/right hardware assignment")
+            channels[side] = ch
+            ttys.add(tty)
+            mapping(cfg, trial)
+            stack.enter_context(lock(STATE / f"yam-{cfg['can_serial']}.lock"))
+            stack.enter_context(lock(STATE / f"yam-{ch}.lock"))
+            ready_can(ch)
+            with contextlib.closing(Leader(cfg["port"], cfg["button"])) as leader:
+                aligned(cfg, stable(leader))
+            log(side, cfg["port"], ch, cfg["can_serial"], cfg["button"])
+        log("PHYSICAL START. Standard YAM, linear 4310 gripper only. Grippers WILL cycle.")
+        log(
+            "Confirm the displayed pairs. Park and support both arms, clear travel, keep E-stop in reach."
+        )
+        log("Do not touch the equipment during startup. Wait for FOLLOWING.")
+        # Load the shutdown driver before enable so a missing dependency or
+        # slow first import cannot block shutdown after physical motion.
+        from i2rt.motor_drivers import dm_driver
+
+        if not callable(dm_driver.DMSingleMotorCanInterface):
+            raise RuntimeError("Missing YAM shutdown driver")
+        if not sys.stdin.isatty() or input("Type ENABLE to confirm. ") != "ENABLE" or STOP.exists():
+            raise RuntimeError("Cancelled")
+        if trial:
+            for cfg in selected.values():
+                cfg.pop("verified", None)
+            save(CONFIG, config)
+        supervise(mode, selected, channels, trial, config)
+
+
+def supervise(mode, selected, channels, trial, config):
+    ctx = mp.get_context("spawn")
+    stop, run, pause = [Flag(ctx) for _ in range(3)]
+    procs = {}
+    stats = {}
+    old = {}
+    failed = False
+    cancelled = []
+    last_seen = {}
+    commands = None
+    motion = None
+    if not trial and os.environ.get("ET_SESSION_ID") and sys.stdin.isatty():
+        commands = ActionToken(lambda message: log(message, flush=True))
+        motion = SimpleNamespace(
+            park=Flag(ctx),
+            resume=ctx.RawValue("I", 0),
+            commit=ctx.RawValue("I", 0),
+            release=ctx.RawValue("I", 0),
+            veto=ctx.RawValue("I", 0),
+        )
+        pause.motion = motion
+    next_resume = 0
+    resume_deadline = 0.0
+    completed_park = False
+    recovery_latched = False
+
+    def interrupt(*args):
+        cancelled.append(True)
+        stop.set()
+
+    def drain():
+        for side, (p, ready, powered, rx, tx) in procs.items():
+            while rx.poll():
+                try:
+                    stats[side] = rx.recv()
+                except (EOFError, OSError):
+                    break
+                last_seen[side] = time.monotonic()
+
+    try:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            old[sig] = signal.signal(sig, interrupt)
+        from recovery import clear_latch, latch
+
+        latch(selected)
+        recovery_latched = True
+        begin = time.monotonic()
+        for side, cfg in selected.items():
+            stats[side] = status(cfg["button"])
+            rx, tx = ctx.Pipe(duplex=False)
+            ready, powered = Flag(ctx), Flag(ctx)
+            p = ctx.Process(
+                target=worker,
+                args=(
+                    side,
+                    cfg,
+                    channels[side],
+                    trial,
+                    stop,
+                    run,
+                    pause,
+                    ready,
+                    powered,
+                    tx,
+                    os.getpid(),
+                ),
+            )
+            p.start()
+            tx.close()
+            procs[side] = (p, ready, powered, rx, tx)
+        due = 0.0
+        paused = False
+        announced = False
+        while not cancelled and not STOP.exists() and not stop.is_set():
+            drain()
+            if any(not v[0].is_alive() for v in procs.values()):
+                failed = True
+                break
+            if run.is_set() and any(
+                time.monotonic() - last_seen.get(side, begin) > 1.0 for side in selected
+            ):
+                raise RuntimeError(
+                    "Control worker heartbeat expired. Check power and support arms."
+                )
+            if not run.is_set():
+                if all(v[1].is_set() for v in procs.values()):
+                    last_seen.update({s: time.monotonic() for s in selected})
+                    run.set()
+                elif time.monotonic() - begin > 45:
+                    raise RuntimeError("YAM startup timed out")
+            if pause.is_set() and not paused:
+                log(
+                    "Input gap. BOTH targets frozen. Support arms, stop and inspect cables.",
+                    flush=True,
+                )
+                paused = True
+            if commands:
+                tracking = run.is_set() and all(s["state"] == "running" for s in stats.values())
+                offer = None
+                if motion.park.is_set():
+                    if pause.is_set():
+                        raise RuntimeError("Return interrupted by an input fault")
+                    if all(s.get("at_entry") and s["state"] == "parking" for s in stats.values()):
+                        completed_park = True
+                        break
+                elif motion.resume.value:
+                    n = motion.resume.value
+                    if (
+                        any(s.get("resume_rejected") == n for s in stats.values())
+                        or resume_veto(motion)
+                        or (motion.release.value == n and pause.is_set())
+                        or time.monotonic() > resume_deadline
+                    ):
+                        pause.set()
+                        motion.resume.value = motion.commit.value = motion.release.value = 0
+                        for s in stats.values():
+                            s["resume_aligned"] = False
+                        log("ET_RESUME_FAILED", flush=True)
+                        log(
+                            "Resume not completed. Remain supported, realign and confirm again.",
+                            flush=True,
+                        )
+                    elif not motion.commit.value and all(
+                        s.get("resume_ready") == n and s["state"] == "paused"
+                        for s in stats.values()
+                    ):
+                        motion.commit.value = n
+                    elif not motion.release.value and all(
+                        s.get("resume_committed") == n for s in stats.values()
+                    ):
+                        # Every side has committed while ordinary motion was still inhibited.
+                        motion.release.value = n
+                        pause.clear()
+                    elif not pause.is_set() and all(
+                        s.get("resume_done") == n for s in stats.values()
+                    ):
+                        motion.resume.value = motion.commit.value = motion.release.value = 0
+                        paused = False
+                        log("ET_RESUMED", flush=True)
+                elif pause.is_set():
+                    if announced and all(
+                        s["state"] == "paused" and s.get("resume_aligned") for s in stats.values()
+                    ):
+                        offer = "resume"
+                elif (
+                    announced
+                    and tracking
+                    and all(s["button"] in ("off", "unlocked") for s in stats.values())
+                ):
+                    offer = "park"
+                commands.offer(offer)
+                action = commands.poll(sys.stdin.fileno())
+                if (
+                    action == "park"
+                    and not pause.is_set()
+                    and not stop.is_set()
+                    and not STOP.exists()
+                ):
+                    motion.park.set()
+                    log("ET_PARKING", flush=True)
+                elif (
+                    action == "resume"
+                    and pause.is_set()
+                    and not stop.is_set()
+                    and not STOP.exists()
+                ):
+                    next_resume += 1
+                    motion.resume.value = next_resume
+                    resume_deadline = time.monotonic() + 2.0
+            if time.monotonic() >= due:
+                state = "paused" if paused else ("gap" if announced else "starting")
+                if run.is_set() and not paused and all(s["state"] == "running" for s in stats.values()):
+                    state = "running"
+                    if not announced:
+                        log(
+                            "FOLLOWING. Park and support before Ctrl+C. Torque will switch off.",
+                            flush=True,
+                        )
+                        announced = True
+                    if trial:
+                        log(
+                            "Tested axes",
+                            {
+                                k: dict(
+                                    axes=s["tested"],
+                                    grip=s["hand_phase"],
+                                    locks=s["lock_cycles"],
+                                    parked=s["parked"],
+                                )
+                                for k, s in stats.items()
+                            },
+                            flush=True,
+                        )
+                if motion and motion.park.is_set():
+                    state = "parking"
+                report(mode, state, stats)
+                due = time.monotonic() + (0.50 if trial else 0.20)
+            time.sleep(0.025)
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        stop.set()
+        if commands:
+            commands.offer(None)
+        shutdown_confirmed = True
+        until = time.monotonic() + 1.0
+        for side, (p, ready, powered, rx, tx) in procs.items():
+            try:
+                p.join(max(0.0, until - time.monotonic()))
+                if p.is_alive():
+                    p.kill()
+                    p.join(1)
+                    if p.is_alive():
+                        shutdown_confirmed = False
+                    log("Worker stalled. Use hardware stop now.", flush=True)
+                    failed = True
+                if p.exitcode != 0:
+                    failed = True
+            except BaseException as exc:
+                failed = True
+                shutdown_confirmed = False
+                log(side, exc, "Worker shutdown failed. Use hardware stop immediately.", flush=True)
+        for side, (_, _, powered, _, _) in procs.items():
+            if powered.is_set():
+                try:
+                    disable(selected[side], channels[side])
+                except BaseException as exc:
+                    failed = True
+                    shutdown_confirmed = False
+                    log(side, exc, "Verify power off immediately.", flush=True)
+        if recovery_latched and shutdown_confirmed:
+            try:
+                clear_latch()
+            except OSError as exc:
+                failed = True
+                log("Cannot clear shutdown record; check storage before restart.", exc, flush=True)
+        for sig, handler in old.items():
+            signal.signal(sig, handler)
+        drain()
+        report(mode, "error" if failed else "stopped", stats)
+        if completed_park and not failed and not cancelled and not STOP.exists():
+            log("ET_PARKED", flush=True)
+    if failed or pause.is_set():
+        raise RuntimeError("Inspect diagnostic state before restarting. Verify power off.")
+    if trial:
+        if not all(confirmed(stats[k], v["button"]) for k, v in selected.items()):
+            raise RuntimeError(
+                "Incomplete trial. Verify every axis, a complete grip cycle, two fitted lock cycles and parked pose."
+            )
+        if (
+            input("All joints, signs, grip, hold, left/right and shutdown verified? Type PASS. ")
+            == "PASS"
+        ):
+            for cfg in selected.values():
+                cfg["verified"] = digest(cfg)
+            save(CONFIG, config)
+            log("Pairing verified for", *selected.keys())

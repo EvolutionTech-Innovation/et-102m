@@ -1,0 +1,49 @@
+ET-102M
+Copyright 2026 Evolution Tech
+
+The application is installed under /opt/evolution-tech/et-102m/.
+Evolution Tech's original software is licensed under Apache-2.0. See
+kit/runtime/LICENSE and kit/NOTICE. The I2RT runtime subset and the YAM
+model retain their MIT terms in kit/runtime/vendor/I2RT-LICENSE. The YAM
+viewer also includes this notice in kit/web/model/yam.js. For Three.js
+and separately licensed leader geometry see kit/web/model/THIRD_PARTY.txt
+and kit/web/model/MODEL.md.
+
+Third-party rights remain in effect, including modification, replacement
+and reverse engineering for debugging modifications to LGPL components.
+
+This package includes python-can 4.5.0 under LGPL v3. Its unmodified source
+distribution python_can-4.5.0.tar.gz is beside this file. The LGPL and GPL
+texts are in licenses/python_can/LICENSE.txt and licenses/GPL-3.txt.
+The library is imported from the desktop user's private runtime/.venv.
+To use a compatible replacement, stop the console and use the Python
+interpreter from that environment to install the replacement. Verify
+compatibility and recommission the pair before using motor control.
+
+The wheels/ directory under the application prefix contains 31 wheels.
+The profiles/22.04 and profiles/24.04 directories identify the 23 wheels
+used by each Python environment. The inventory in wheels.json beside
+this file records the package filenames and their SHA-256 digests.
+
+Evolution Tech repackaged the two NumPy 2.2.6 wheels as local build 1et.
+Their upstream filenames, URLs and hashes are under "upstream" in the
+inventory. See licenses/numpy/ET-CHANGES.txt for the packaging changes.
+The original notices are preserved, including notices for libraries in
+the upstream distributions. The local wheels exclude the private copies
+of libgfortran and libquadmath. OpenBLAS uses libgfortran.so.5 supplied by
+the Ubuntu libgfortran5 package. See /usr/share/doc/libgfortran5/copyright
+for its terms. Ubuntu manages the system libraries and their dependencies.
+
+The remaining 29 original wheels have their release URLs in the inventory.
+See licenses/ for the included notices, including those for pyserial and
+PyOpenGL from their source releases, Foxglove MCAP and MCAP ROS 2 support
+(mcap.txt), GLFW, LZ4, libyaml and Zstandard. The ROS 2 parser bundled in
+mcap_ros2/_vendor/rosidl_adapter/parser.py retains its Apache-2.0 header.
+Source archives and wheel files retain their respective license terms.
+
+MuJoCo 3.4.0 includes Eigen code built with EIGEN_MPL2_ONLY.
+The MPL 2.0 terms are in licenses/mujoco/LICENSES_THIRD_PARTY.md.
+The corresponding Eigen source can be obtained from
+https://gitlab.com/libeigen/eigen/-/tree/49623d0c4e1af3c680845191948d10f6d3e92f8a
+as pinned by the MuJoCo Python extension build at
+https://github.com/google-deepmind/mujoco/blob/3.4.0/python/mujoco/CMakeLists.txt#L164-L180

@@ -1,0 +1,389 @@
+"""Leading joint mapping and input recovery from the ET workstation."""
+
+import math
+import time
+from typing import Any
+
+
+def vector(values: Any, length: int = 7) -> list[float]:
+    result = [float(x) for x in values]
+    if len(result) != length or not all(math.isfinite(x) for x in result):
+        raise ValueError(f"Expected {length} finite numeric values")
+    return result
+
+
+class JointMapping:
+    def __init__(self, calibration: dict[str, Any]):
+        if calibration.get("verified_on_hardware") is not True:
+            raise ValueError("A calibration verified on the actual arm pair is required")
+        self._load(calibration)
+
+    def _load(self, calibration: dict[str, Any]) -> None:
+        self.order = list(calibration["joint_permutation"])
+        if any(type(i) is not int for i in self.order) or sorted(self.order) != list(range(6)):
+            raise ValueError("joint_permutation must contain IDs 0..5 exactly once")
+        self.direction = vector(calibration["joint_direction"], 6)
+        if any(x not in (-1, 1) for x in self.direction):
+            raise ValueError("Joint direction must be +1 or -1")
+        self.scale = vector(calibration["scale"], 6)
+        if any(x <= 0 for x in self.scale):
+            raise ValueError("Joint scales must be positive")
+        self.leader_reference = vector(calibration["leader_reference_rad"], 6)
+        self.follower_reference = vector(calibration["follower_reference_rad"], 6)
+        self.limits = [vector(x, 2) for x in calibration["software_limits_rad"]]
+        if len(self.limits) != 6 or any(a >= b for a, b in self.limits):
+            raise ValueError("Six valid software limits are required")
+        if any(not lo <= q <= hi for q, (lo, hi) in zip(self.follower_reference, self.limits)):
+            raise ValueError("Reference pose is outside the software limits")
+        self.velocity_limit = vector(calibration["velocity_limits_rad_s"], 6)
+        if any(x <= 0 for x in self.velocity_limit):
+            raise ValueError("Velocity limits must be positive")
+        self.grip_closed, self.grip_open = vector(
+            [calibration["gripper_closed_raw_rad"], calibration["gripper_open_raw_rad"]], 2
+        )
+        if abs(self.grip_open - self.grip_closed) < 1e-6:
+            raise ValueError("Gripper endpoints must differ")
+        deadband = calibration.get("gripper_closed_deadband_raw_rad")
+        comfort = calibration.get("gripper_comfort_raw_rad")
+        comfort_target = calibration.get("gripper_comfort_target")
+        if all(value is None for value in (deadband, comfort, comfort_target)):
+            self.grip_curve = None
+        elif any(value is None for value in (deadband, comfort, comfort_target)):
+            raise ValueError("Gripper comfort curve requires deadband, comfort point and target")
+        else:
+            span = self.grip_open - self.grip_closed
+            deadband_fraction = (float(deadband) - self.grip_closed) / span
+            comfort_fraction = (float(comfort) - self.grip_closed) / span
+            comfort_target = float(comfort_target)
+            if not all(
+                math.isfinite(value) for value in (deadband_fraction, comfort_fraction, comfort_target)
+            ) or not (0 < deadband_fraction < comfort_fraction < 1 and 0 < comfort_target < 1):
+                raise ValueError("Gripper comfort curve must lie between closed and open endpoints")
+            self.grip_curve = (deadband_fraction, comfort_fraction, comfort_target)
+        grip_velocity = calibration["gripper_velocity_limit_per_s"]
+        self.grip_velocity = None if grip_velocity is None else float(grip_velocity)
+        if self.grip_velocity is not None and (
+            not math.isfinite(self.grip_velocity) or self.grip_velocity <= 0
+        ):
+            raise ValueError("Gripper velocity limit must be positive or null for direct commands")
+
+    def map_position(self, leader_rad: Any) -> list[float]:
+        """Follower SDK coordinates: six radians plus gripper 0=closed, 1=open."""
+        return self.map_details(leader_rad)["position"]
+
+    def map_details(self, leader_rad: Any) -> dict[str, Any]:
+        """Expose the requested angles and clipping for live diagnosis."""
+        raw = vector(leader_rad)
+        requested = []
+        for i, leader_index in enumerate(self.order):
+            target = self.follower_reference[i] + self.direction[i] * self.scale[i] * (
+                raw[leader_index] - self.leader_reference[leader_index]
+            )
+            requested.append(target)
+        grip_linear = (raw[6] - self.grip_closed) / (self.grip_open - self.grip_closed)
+        if self.grip_curve is None:
+            grip = grip_linear
+        else:
+            deadband, comfort, comfort_target = self.grip_curve
+            if grip_linear <= deadband:
+                grip = 0.0
+            elif grip_linear <= comfort:
+                grip = comfort_target * (grip_linear - deadband) / (comfort - deadband)
+            else:
+                grip = comfort_target + (1.0 - comfort_target) * (grip_linear - comfort) / (
+                    1.0 - comfort
+                )
+        requested.append(grip)
+        clipped = [min(hi, max(lo, q)) for q, (lo, hi) in zip(requested, self.limits + [[0.0, 1.0]])]
+        return {
+            "position": clipped,
+            "requested_position": requested,
+            "limited_axes": [
+                i for i, (a, b) in enumerate(zip(requested, clipped)) if abs(a - b) > 1e-9
+            ],
+        }
+
+    def hold_position(self, measured: Any) -> list[float]:
+        """Freeze an in-range command without modifying actual CAN feedback.
+
+        External forces can push the measured pose past a command boundary.
+        A hold must remain a valid command so a later resume can use it as
+        the previous target in the normal velocity limiter.
+        """
+        actual = vector(measured)
+        return [min(hi, max(lo, q)) for q, (lo, hi) in zip(actual, self.limits + [[0.0, 1.0]])]
+
+    def limit_step(self, target: Any, previous: Any, dt_s: float) -> list[float]:
+        if not math.isfinite(dt_s) or dt_s <= 0:
+            raise ValueError("A positive finite control interval is required")
+        desired, last = vector(target), vector(previous)
+        limits = self.velocity_limit + [self.grip_velocity]
+        command = []
+        for q, p, speed, (lo, hi) in zip(desired, last, limits, self.limits + [[0.0, 1.0]]):
+            if not lo <= p <= hi or not lo <= q <= hi:
+                raise ValueError("Control state is outside the calibrated limits")
+            # Use the exact target when the step reaches it. Reconstructing
+            # it as p + (q - p) can round outside a calibrated boundary.
+            if speed is None:
+                command.append(q)
+            elif q >= p:
+                command.append(min(q, p + speed * dt_s))
+            else:
+                command.append(max(q, p - speed * dt_s))
+        return command
+
+
+def transient_input_error(error: Exception) -> bool:
+    """Retry expiry/monitor timeouts, never identity, angle or device errors."""
+    return isinstance(error, TimeoutError) or (
+        isinstance(error, RuntimeError)
+        and ("telemetry is stale" in str(error) or "Star feedback deadline exceeded:" in str(error))
+    )
+
+
+class ShortInputGap:
+    """Three authentic observations end a fixed-position input pause."""
+
+    WINDOW_S = 0.5
+    REQUIRED_SAMPLES = 3
+
+    def __init__(self, error: Exception, last_sample: dict, now: float, *, until_fresh: bool = False):
+        if type(until_fresh) is not bool:
+            raise ValueError("Input recovery mode must be a boolean")
+        self.enabled = transient_input_error(error)
+        self.until_fresh = until_fresh
+        self.deadline = None if until_fresh else now + self.WINDOW_S
+        self.last_id = last_sample["source_id"]
+        self.last_timestamp = last_sample["timestamp_ns"]
+        self.complete_samples = 0
+
+    def can_retry(self, now: float) -> bool:
+        return self.enabled and (self.deadline is None or now < self.deadline)
+
+    def interrupted(self, error: Exception) -> None:
+        self.complete_samples = 0
+        if not transient_input_error(error):
+            self.enabled = False
+
+    def observe(self, sample: dict, now: float) -> bool:
+        if not self.can_retry(now):
+            return False
+
+        vector(sample["position"])
+        timestamp = sample["timestamp_ns"]
+        if type(timestamp) is not int or timestamp > time.time_ns():
+            raise ValueError("invalid or future leader timestamp during recovery")
+        extra = sample.get("extra", {})
+        if (
+            time.time_ns() - timestamp > 100_000_000
+            or extra.get("button_feedback_missing")
+            or extra.get("button_transition", "idle") != "idle"
+        ):
+            self.complete_samples = 0
+            return False
+        source_id = sample["source_id"]
+        if type(source_id) is not int or source_id < self.last_id or timestamp < self.last_timestamp:
+            raise ValueError("leader identity or sequence changed during recovery")
+        if source_id == self.last_id or timestamp == self.last_timestamp:
+            return False
+        self.last_id, self.last_timestamp = source_id, timestamp
+        self.complete_samples += 1
+        return self.complete_samples >= self.REQUIRED_SAMPLES
+
+
+def build_mapping(config, limits, trial):
+    # Limit the commissioning trial in YAM coordinates. Production uses XML ranges.
+    travel = math.radians(8)
+    if trial:
+        limits = [[max(lo, -travel), min(hi, travel)] for lo, hi in limits]
+    closed, comfort, opened = vector(config["grip_deg"], 3)
+    if not 10 <= abs(opened - closed) <= 150 or not 0.1 < (comfort - closed) / (opened - closed) < 0.95:
+        raise ValueError("Handle calibration is incomplete. Repeat pairing.")
+    ref = vector(config["reference_deg"], 6)
+    if max(map(abs, ref)) > 360:
+        raise ValueError("Check physical leader alignment")
+    data = dict(
+        joint_permutation=config["order"],
+        joint_direction=config["signs"],
+        scale=[1] * 6,
+        leader_reference_rad=list(map(math.radians, ref)),
+        follower_reference_rad=[0] * 6,
+        software_limits_rad=limits,
+        velocity_limits_rad_s=[0.25 if trial else 1.0] * 6,
+        gripper_closed_raw_rad=math.radians(closed),
+        gripper_open_raw_rad=math.radians(opened),
+        gripper_closed_deadband_raw_rad=math.radians(closed + 0.04 * (opened - closed)),
+        gripper_comfort_raw_rad=math.radians(comfort),
+        gripper_comfort_target=0.70,
+        gripper_velocity_limit_per_s=1.0 if trial else None,
+    )
+    if trial:
+        # Isolated bounded first-use mapping. Production requires separate approval.
+        instance = JointMapping.__new__(JointMapping)
+        instance._load(data)
+        return instance
+    return JointMapping(dict(data, verified_on_hardware=config.get("accepted", False)))
+
+
+def aligned(cfg, sample):
+    actual = vector(sample["angles_deg"])
+    ref = cfg["reference_deg"]
+    for i, (a, b) in enumerate(zip(actual, ref)):
+        if abs(a - b) > 3:
+            raise ValueError(f"Return leader ID {i} to its paired pose (delta {a - b:.1f} degrees)")
+    if abs(actual[6] - cfg["grip_deg"][0]) > 2:
+        raise ValueError("Fully close the leader handle")
+    if sample["button_raw"] is not None and abs(sample["button_raw"] - 180) <= 5:
+        raise ValueError("Release the leader button before starting")
+
+
+class ChangedDuringGap(RuntimeError):
+    """Hold the current target and wait for an attended stop."""
+
+
+class FollowerTarget:
+    """Single pair state machine. Use no cached input as a new measurement."""
+
+    def __init__(self, mapping, seed):
+        self.mapping = mapping
+        self.q = mapping.hold_position(seed)
+        if max(map(abs, seed[:6])) > math.radians(3):
+            raise ValueError("Place the follower in its official folded zero pose.")
+        if not -0.03 <= seed[6] <= 1.03:
+            raise ValueError("Follower gripper outside the detected endpoints")
+        self.last = None
+        self.gap = None
+        self.t = time.monotonic()
+        self.frozen = None
+        self.closing = True
+        self.limited = []
+
+    def missing(self, error, now):
+        if not self.last:
+            raise error
+        if not self.gap:
+            self.gap = ShortInputGap(error, self.last, min(self.t, now))
+        else:
+            self.gap.interrupted(error)
+
+    def step(self, sample, locked, now):
+        if self.last and now - self.t >= ShortInputGap.WINDOW_S:
+            raise ChangedDuringGap("Leader input stream stalled. Park with support, stop and inspect.")
+        raw = vector(sample["position"])
+        if not 0 <= time.time_ns() - sample["timestamp_ns"] < 100_000_000:
+            raise ValueError("Leader feedback expired")
+        if self.gap:
+            if not self.gap.can_retry(now):
+                raise ChangedDuringGap("Leader link interrupted. Support the follower and stop.")
+            old_button = self.last.get("button_raw")
+            new_button = sample.get("button_raw")
+            if (
+                (old_button is None) != (new_button is None)
+                or old_button is not None
+                and abs(old_button - new_button) > 10
+            ):
+                raise ChangedDuringGap("Button changed while the leader link was interrupted.")
+            if not self.gap.observe(sample, now):
+                return None
+            if max(abs(a - b) for a, b in zip(raw[:6], self.last["position"][:6])) > math.radians(5):
+                raise ChangedDuringGap("Leader moved during input loss. Support arms and re-pair.")
+            if (
+                abs(
+                    self.mapping.map_position(raw)[6]
+                    - self.mapping.map_position(self.last["position"])[6]
+                )
+                > 0.10
+            ):
+                raise ChangedDuringGap("Handle moved during input loss. Support arms and stop.")
+            self.gap = None
+        details = self.mapping.map_details(raw)
+        target = details["position"]
+        self.limited = details["limited_axes"]
+        if self.last and max(
+            abs(a - b) for a, b in zip(raw[:6], self.last["position"][:6])
+        ) > math.radians(35):
+            raise RuntimeError("Leader data jump. Inspect the bus and pairing.")
+        # Apply lock/release packets only after input validity and gap recovery.
+        if callable(locked):
+            locked = locked(sample)
+        if locked:
+            if self.frozen is None:
+                self.frozen = self.q[:6]
+            target[:6] = self.frozen
+        else:
+            self.frozen = None
+        dt = max(0.001, min(0.02, now - self.t))
+        if self.closing:
+            # Only the initial transition from the calibration endpoint is ramped.
+            requested = target[6]
+            target[6] = max(self.q[6] - dt, min(self.q[6] + dt, target[6]))
+            self.closing = abs(target[6] - requested) > 0.001
+        self.q = self.mapping.limit_step(target, self.q, dt)
+        self.t, self.last = now, sample
+        return self.q[:]
+
+
+class ResumeCheck:
+    """Read-only checks while the original follower controller holds its last target."""
+
+    def __init__(self, control):
+        if control.last is None:
+            raise ValueError("No engaged position to resume")
+        self.control = control
+        self.id = control.last["source_id"]
+        self.stamp = control.last["timestamp_ns"]
+        self.yam_seq = None
+        self.count = 0
+        self.accepted = None
+
+    def observe(self, sample, actual, yam_seq, locked):
+        c = self.control
+        raw, actual = vector(sample["position"]), vector(actual)
+        sid, stamp = sample["source_id"], sample["timestamp_ns"]
+        if not (
+            type(sid) is int
+            and sid > self.id
+            and type(stamp) is int
+            and stamp > self.stamp
+            and 0 <= time.time_ns() - stamp < 100_000_000
+        ):
+            raise ValueError("Need fresh consecutive leader readings")
+        if self.yam_seq is not None and (
+            yam_seq <= self.yam_seq or stamp - self.stamp >= 100_000_000
+        ):
+            raise ValueError("Need consecutive independent paired readings")
+        self.id, self.stamp, self.yam_seq = sid, stamp, yam_seq
+        old, new = c.last.get("button_raw"), sample.get("button_raw")
+        if (
+            (old is None) != (new is None)
+            or old is not None
+            and abs(old - new) > 10
+            or locked != (c.frozen is not None)
+        ):
+            raise ValueError("Restore the original lock/button state")
+        target = c.mapping.map_position(raw)
+        if max(abs(a - b) for a, b in zip(raw[:6], c.last["position"][:6])) > math.radians(5):
+            raise ValueError("Realign the leader to its pre-pause pose")
+        for pose in (actual, target):
+            if max(abs(a - b) for a, b in zip(pose[:6], c.q[:6])) > math.radians(3):
+                raise ValueError("Realign the leader and follower to the held position")
+            if abs(pose[6] - c.q[6]) > 0.10:
+                raise ValueError("Match the handle and actual jaw opening to the held target")
+        self.count += 1
+        return self.count >= ShortInputGap.REQUIRED_SAMPLES
+
+    def commit(self, sample, actual, seq, locked):
+        if self.count < ShortInputGap.REQUIRED_SAMPLES:
+            raise RuntimeError("Both controllers must be ready before resume")
+        self.observe(sample, actual, seq, locked)
+        self.accepted = sample
+
+    def release(self, now):
+        if self.accepted is None:
+            raise RuntimeError("Final paired sample not committed")
+        if not 0 <= time.time_ns() - self.accepted["timestamp_ns"] < 100_000_000:
+            raise ValueError("Committed feedback expired before global release")
+        # No controller state changes before the supervisor releases all sides.
+        self.control.last = self.accepted
+        self.control.gap = None
+        self.control.t = now

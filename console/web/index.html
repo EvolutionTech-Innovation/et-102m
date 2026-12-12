@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101214"><title>ET-102M · Evolution Tech</title>
+<link rel="stylesheet" href="style.css"><link rel="icon" href="mark.svg">
+</head>
+<body data-page="overview">
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="sprite"><defs>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+<symbol id="arrUp" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+<symbol id="nodes" viewBox="0 0 24 24"><circle cx="5" cy="16" r="3"/><circle cx="19" cy="16" r="3"/><circle cx="12" cy="6" r="3"/><path d="m7 13 3-4m4 0 3 4M8 16h8"/></symbol>
+<symbol id="spin" viewBox="0 0 24 24"><path d="M8 7c-4 1-6 2.5-6 5s4.6 5 10 5 10-2 10-5c0-2.2-3.7-4.8-10-5m3-3-3 3 3 3M12 15v5"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+<symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="restore" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1.8 8M3 4v6h6"/></symbol>
+<symbol id="expandIcon" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></symbol>
+<symbol id="small" viewBox="0 0 24 24"><path d="M4 9h5V4m11 5h-5V4M9 20v-5H4m11 5v-5h5"/></symbol>
+<symbol id="scan" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+<symbol id="open" viewBox="0 0 24 24"><path d="M3 19V5h7l3 3h8v11z"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+<symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+<symbol id="drag" viewBox="0 0 24 24"><path d="m6 13 5 7c1 2 8 2 9-2l1-7c.5-2-2-3-3-1 0-3-3-3-3-1 0-3-3-3-3-1V4a1.6 1.6 0 0 0-3 0v9l-1-2c-2-2-4 0-2 2Z"/></symbol>
+</defs></svg>
+<header><a class="brand" href="#overview"><span class="mark"><img src="mark.svg" alt=""></span>Evolution Tech</a>
+<nav><a href="#overview" data-t="Overview|总览"></a><a href="#diagnostics" data-t="Diagnostics|诊断"></a><a href="#yam">YAM</a><a href="#guide" data-t="Guide|指南"></a></nav>
+<div id="langs"><svg><use href="#globe"/></svg><button id="en" lang="en">EN</button><span></span><button id="zh" lang="zh">中文</button></div></header>
+<aside id="sessionStrip" hidden><a href="#yam" id="wlink"></a><button id="wquick" type="button" data-t="Stop session|停止会话"></button></aside>
+<main>
+<section id="overview" class="page">
+<div class="intro">
+<div class="kicker"><i></i><span data-t="HD LEADER ARM|HD 遥操作主臂"></span></div>
+<h1>ET-102M</h1>
+<div class="spec"><span data-t="6+1 DOF|6+1 自由度"></span><b></b>UART / TTL</div>
+<div class="go"><a href="#diagnostics" class="primary"><span data-t="Diagnostics|设备诊断"></span><svg><use href="#arrow"/></svg></a><a href="#yam" class="tertiary"><span data-t="YAM control|YAM 控制"></span><svg><use href="#arrUp"/></svg></a></div>
+</div>
+<div class="hint"><svg><use href="#drag"/></svg><span data-t="Drag to rotate|拖动旋转"></span><i></i><span data-t="Scroll to zoom|滚动缩放"></span></div>
+<a id="alert" hidden href="#diagnostics"></a>
+<div id="homeModel">
+<div id="stage">
+<div id="viewer" aria-label="3D • ET-102M"></div>
+<div id="picked" hidden><span id="part"></span><button id="deselect" data-tip="Clear selection|取消选中">×</button></div>
+<div id="viewTools">
+<button id="orbit" data-tip="Auto rotate|自动旋转" aria-pressed="false"><svg><use href="#spin"/></svg></button>
+<i></i><button id="out" data-tip="Zoom out|缩小"><svg><use href="#minus"/></svg></button>
+<button id="in" data-tip="Zoom in|放大"><svg><use href="#plus"/></svg></button>
+<button id="reset" data-tip="Reset view|恢复视角"><svg><use href="#restore"/></svg></button>
+<i></i><button id="logoView" data-tip="Inspect the joint logo|查看关节品牌字样"><b>ET</b></button>
+<button id="servoView" data-tip="Inspect the servo label|查看舵机面标"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9v6m3-6v6m4-6v6m2-6v6m3-6v6"/></svg></button>
+<i></i><button id="expand" data-tip="Focus view|沉浸视图"><svg><use href="#expandIcon"/></svg></button>
+</div></div></div>
+</section>
+<section id="diagnostics" class="page inner" hidden>
+<div class="heading"><h2 data-t="Diagnostics|设备诊断"></h2><div class="actions">
+<button id="importBtn"><svg><use href="#open"/></svg><span data-t="Import|导入"></span></button><input type="file" accept=".json" id="file" hidden>
+<button id="exportBtn"><svg><use href="#down"/></svg><span data-t="Export|导出"></span></button>
+<button class="primary" id="scanBtn"><svg><use href="#scan"/></svg><span data-t="Scan|扫描"></span></button></div></div>
+<div class="controls">
+<div class="row"><span id="mode" class="tag"></span><select id="case" data-tip="Choose view|选择视图"></select></div>
+<div class="row"><select id="side" data-tip="Leader side|主臂侧别"><option value="right" data-t="Right|右侧"></option><option value="left" data-t="Left|左侧"></option></select>
+<button id="runtimeBtn" data-t="Controller|控制器"></button><label><input type="checkbox" id="watch"><span data-t="Live|实时"></span></label></div>
+</div>
+<div id="notice" role="status" hidden></div>
+<div class="board">
+<div class="assembly"><div id="diagModel"></div><div class="loom"><select id="wire" data-tip="Trace a cable|查看线束"></select><small data-t="Routing is illustrative. Verify the physical loom.|走线示意，请核对实物。"></small></div><div id="chain"></div><div class="legend">
+<span class="ok" data-t="Complete|完整"></span><span class="inter" data-t="Intermittent|间歇丢包"></span><span class="fail" data-t="No reply|无回包"></span><span class="other" data-t="Unmeasured|未测"></span></div></div>
+<article class="report" aria-live="polite">
+<div class="between"><span id="level"></span><span id="code"></span></div>
+<h3 id="finding"></h3><p id="summary"></p>
+<button id="locate"><span id="location"></span><svg><use href="#expandIcon"/></svg></button>
+<ol id="steps"></ol>
+<a href="#faults" class="link"><span data-t="Troubleshooting|排障指南"></span> ↗</a></article>
+</div>
+<details class="readings"><summary><span data-t="Node readings|节点读数"></span> <span id="rounds"></span></summary><div id="readings"></div><p id="details"></p></details>
+</section>
+<section id="yam" class="page inner" hidden>
+<div class="heading">
+<div class="yam-head"><h2 data-t="YAM control|YAM 控制"></h2>
+<div id="yamTabs" hidden>
+<a href="#teleop" id="teleopTab" data-t="Teleoperation|日常遥操"></a>
+<a href="#yam" id="pairTab" data-t="Pairing &amp; trial|配对与试动"></a>
+</div></div>
+<div class="row"><span id="yamMode" class="tag"></span><button id="reloadY"><svg><use href="#restore"/></svg><span data-t="Refresh|刷新"></span></button></div></div>
+<section id="desk">
+<div class="between stationhead"><div class="row"><span id="wled"></span><b id="wstatus" role="status"></b></div><span id="wcounts"></span></div>
+<div id="wrefs" hidden></div>
+<div id="wconnections" hidden>
+<div data-link="left"><strong data-t="Left|左侧"></strong><span></span><small></small></div>
+<div data-link="right"><strong data-t="Right|右侧"></strong><span></span><small></small></div>
+</div>
+<div id="wlaunch" class="actions" hidden>
+<button data-job="pair" data-t="Pair &amp; calibrate|配对标定"></button>
+<button data-job="check" data-t="Check input|检查主臂"></button>
+<button data-job="trial" data-t="Guided trial|单臂试动"></button>
+<button class="primary" id="wrestart" data-job="restart" hidden><svg><use href="#restore"/></svg><span data-t="Start / recover|启动 / 恢复重启"></span></button>
+<a class="link" id="wpairHelp" href="#yam" data-t="First use? Pair and test ↗|首次使用？先配对与试动 ↗" hidden></a>
+</div>
+<div id="wintro" hidden><p id="winfo"></p><div class="actions"><a class="primary" id="openConsole" href="http://127.0.0.1:8791/#yam" target="_blank" rel="noopener noreferrer" data-t="Open local console ↗|打开本机控制台 ↗"></a><a class="link" href="#install" data-t="Installation guide|安装指南"></a></div></div>
+<article id="wsetup" hidden>
+<div class="winputs">
+<label><span data-t="Physical side|实物侧别"></span><select id="wside"></select></label>
+<label class="pairField"><span data-t="Leader USB path|主臂 USB 路径"></span><select id="wusb"></select></label>
+<label class="pairField"><span data-t="YAM adapter|YAM 转接器"></span><select id="wcan"></select></label>
+<label class="pairField"><span data-t="Hold button|悬停按钮"></span><select id="wbutton"><option value="" data-t="Choose type|选择类型"></option><option value="latching" data-t="Latching|自锁式"></option><option value="momentary" data-t="Momentary|瞬时式"></option><option value="off" data-t="Not fitted|未安装"></option></select></label>
+</div>
+<p id="wexplain"></p>
+<label class="check"><input type="checkbox" id="wconfirmed" autocomplete="off"><span id="wsafety"></span></label>
+<div class="actions"><button class="primary" id="wbegin"></button><button id="wback" data-t="Back|返回"></button><a id="whelp" class="link" href="#pair" data-t="Instructions ↗|查看步骤 ↗"></a></div>
+</article>
+<section id="wprocess" hidden>
+<div class="between"><h3 id="wtitle"></h3><span id="wclock"></span></div>
+<p id="wstep"></p>
+<div id="wphysical"></div>
+<div id="wevidence"></div>
+<div id="wcontrol" hidden>
+<p id="wcontrolHint"></p>
+<label class="check">
+<input type="checkbox" id="wcontrolConfirm" autocomplete="off" disabled>
+<span data-t="I am at the physical stop. Recording is off, the arms are supported and aligned, and the paths and grippers are clear.|我在现场且可随时急停。已停录，机械臂已放稳对齐，路径和夹爪已清空。"></span>
+</label>
+<div class="actions">
+<button type="button" id="wpark" class="primary" hidden disabled data-t="Return and stop|回位并停机"></button>
+<button type="button" id="wresume" class="primary" hidden disabled data-t="Resume following|恢复跟随"></button>
+</div></div>
+<div class="actions"><input type="text" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="8" id="wanswer" data-tip="Type the confirmation shown above|手动输入上方确认词"><button class="primary" id="wreply"></button><button id="wstop"></button><button id="wcancel" data-t="Cancel trial|取消试动"></button><button id="wdiag" data-t="View diagnostics|查看诊断"></button></div>
+<details><summary data-t="Controller log|控制器日志"></summary><pre id="wlog"></pre></details>
+</section>
+<div id="wfeedback" role="status" hidden></div>
+</section>
+<section id="follower">
+ <div class="yf-view">
+  <div id="yf-scene" tabindex="0" role="group" data-tip="Drag to rotate. Use arrow keys to turn and + or − to zoom.|拖动旋转，方向键转动视角，加减键缩放。">
+   <canvas id="yf-canvas" aria-label="I2RT YAM v1"></canvas>
+   <svg id="yf-leaders" aria-hidden="true"></svg>
+   <div id="yf-pins"></div>
+  </div>
+  <div class="yf-caption"><span class="yf-dot"></span><span id="yf-mode"></span><span id="yf-time"></span></div>
+  <div id="yf-tools">
+    <button id="yf-out" data-tip="Zoom out|缩小">−</button>
+    <button id="yf-in" data-tip="Zoom in|放大">+</button>
+    <button id="yf-reset" data-tip="Reset view|复原视角"><svg><use href="#restore"/></svg></button>
+  </div>
+ </div>
+ <div class="yf-readout">
+  <div class="between"><strong>YAM <span>v1</span></strong><span class="kicker" id="yf-version">DM4310</span><div id="yf-sides"><button value="left" data-t="Left|左臂"></button><button value="right" data-t="Right|右臂"></button></div></div>
+  <div id="yf-rows"></div>
+  <div id="yf-preview"><label for="yf-demo"><span data-t="Pose preview|姿态预览"></span><span data-t="View only|仅显示"></span></label><input type="range" min="-100" max="100" value="0" id="yf-demo"></div>
+  <p id="yf-legend"></p>
+ </div>
+</section>
+
+<div class="yboard">
+<article><div class="kicker">ET-102M <span>→</span> YAM V1</div>
+<h3 data-t="Arm pairing|主从臂配对"></h3>
+<div id="pairs"></div>
+<div id="ymsg"></div>
+<a class="link" href="#pair"><span data-t="Pairing guide|配对指南"></span> ↗</a>
+</article>
+<article><div class="between"><span class="kicker" data-t="GRIP MAPPING|夹爪映射"></span><select id="ysel" data-tip="Choose side|选择侧别"><option value="right" data-t="Right|右侧"></option><option value="left" data-t="Left|左侧"></option></select></div>
+<div class="yfig"><div><span data-t="Handle|主手柄"></span><strong id="yr"></strong></div><div><span data-t="YAM grip|从臂开度"></span><strong id="yp"></strong></div></div>
+<svg id="curve" viewBox="0 0 440 166" role="img"><path class="grid" d="M14 12H426M14 82H426M14 152H426M14 12V152M220 12V152M426 12V152"/><path id="shape"/><path id="needle"/><circle id="dot" r="6"/></svg>
+<input id="grip" data-tip="Preview handle travel|模拟手柄行程" type="range" min="0" max="1000" value="560">
+<div class="between axis"><span data-t="Closed|合拢"></span><span data-t="Open|张开"></span></div>
+<p id="ymap"></p></article></div>
+<details class="cli"><summary data-t="Terminal alternative|使用终端操作"></summary><p data-t="In the activated runtime terminal, inspect the saved pairs first.|在已激活的 runtime 终端先核对配对结果。"></p><pre>python evt.py adapt</pre>
+<p data-t="After a witnessed trial, park the arms, clear the workspace and keep the physical stop in reach. Follow the prompts. The grippers will cycle after ENABLE.|逐侧试动验收后，将手臂置于待机位，清空工作区，现场人员随时可急停。按终端提示操作，输入 ENABLE 后夹爪会自动开合。"></p><pre>python evt.py adapt --run</pre>
+<a class="link" href="#daily" data-t="Daily operation ↗|日常操作 ↗"></a></details></section>
+<section id="guide" class="page inner" hidden><div class="heading"><h2 data-t="Guide|使用指南"></h2><span class="kicker">ET-102M &nbsp; / &nbsp; RC5</span></div><div id="manual"></div><div id="credits"></div></section>
+</main>
+<dialog id="modal"><div class="between"><h3 data-t="Scan a leader|扫描主臂"></h3><button id="close" data-tip="Close|关闭">×</button></div>
+<div id="offline" hidden><p data-t="USB scanning requires the installed kit. Run this command in its top folder and open the local address shown.|当前是离线视图。要读取 USB，请在完整安装包根目录运行下方命令，打开终端显示的本机网址。"></p><pre>bash support.sh</pre><a class="link" href="#install" data-t="Installation guide ↗|安装指南 ↗"></a></div>
+<div id="online" hidden>
+<p data-t="Stop control and recording. Support the arms, switch off YAM, leave the leader on and close other serial tools.|先停遥操和录制，支撑好机械臂。关闭 YAM，保持主臂供电，退出其它串口程序。"></p>
+<label for="port" data-t="USB adapter|USB 转接器"></label><select id="port"></select>
+<div id="can"></div><label for="duration" data-t="Duration|时长"></label><select id="duration"><option value="2" data-t="2 s · At rest|2 秒 · 静置"></option><option value="12" data-t="12 s · Intermittent faults|12 秒 · 排查间歇故障"></option></select>
+<label class="check"><input type="checkbox" id="safe"><span id="which"></span></label>
+<p id="scanError" role="status"></p><div class="actions"><button id="refresh" data-t="Refresh|刷新"></button><button class="primary" id="start" disabled data-t="Start read-only scan|开始只读扫描"></button></div></div>
+</dialog>
+<script src="model/yam.js"></script><script src="model/arm.js"></script><script src="guides.js"></script><script src="app.js"></script><script src="model/follower.js"></script><script src="station.js"></script>
+</body></html>

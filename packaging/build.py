@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Assemble an RC5 release candidate. Never install, publish or enable equipment."""
+from __future__ import annotations
+
+import argparse
+import base64
+import html
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE / "site"))
+from build_delivery import (ARCHIVE, LEAK, OFFLINE, VERSION, check, checksums, digest,
+                            output_dir, pack, snapshot)
+from offline_install import patch_portable
+
+PACKAGE = "et102m-ubuntu-amd64.deb"
+RELEASE = ("https://github.com/EvolutionTech-Innovation/et-102m/releases/"
+           f"download/et102m-v{VERSION}-ubuntu1")
+PUBLIC_FILES = {
+    ".nojekyll", "app.js", "guides.js", "index.html", "mark.svg", "style.css",
+    "model/arm.js", "model/follower.js", "model/yam.js", "model/MODEL.md", "model/THIRD_PARTY.txt",
+}
+
+
+def portable(files):
+    """Inline the complete current web application once, retaining the offline download link."""
+    files = patch_portable(files)
+
+    def read(name):
+        return files["web/" + name].decode()
+
+    out = read("index.html").replace('<html lang="en">', '<html lang="en" data-portable>')
+    out = out.replace('<link rel="stylesheet" href="style.css">', '<style>' + read("style.css") + '</style>')
+    out = out.replace("mark.svg", "data:image/svg+xml;base64," + base64.b64encode(files["web/mark.svg"]).decode())
+    credits = html.escape(files["NOTICE"].decode() + "\n" + files["runtime/vendor/I2RT-LICENSE"].decode() + "\n" + read("model/MODEL.md") + "\n" + read("model/THIRD_PARTY.txt") +
+                          "\n" + files["runtime/LICENSE"].decode())
+    out = out.replace('<div id="credits"></div>', '<div id="credits"><details><summary '
+                      'data-t="Model credits and terms|模型来源和许可"></summary><pre>' +
+                      credits + '</pre></details></div>')
+
+    def inline(match):
+        src = read(match[1])
+        check("</script" not in src.lower(), f"Unexpected closing script tag in {match[1]}")
+        return "<script>" + src + "</script>"
+
+    out = re.sub(r'<script src="([a-zA-Z0-9_./-]+)"></script>', inline, out)
+    check('<script src=' not in out and out.count("window.ET_YAM=") == 1 and
+          out.count('id="follower"') == 1 and 'data-portable' in out and
+          f'href="./Ubuntu/downloads/{PACKAGE}"' in out and 'et102m://open' in out and
+          not LEAK.search(out.encode()), "Review the standalone viewer and download buttons")
+    return out
+
+
+def site(files, out, base):
+    # Feed only the web assets and software terms from the exact ZIP snapshot.
+    # The RC5 web tree already includes YAM, Three.js and its controller bindings.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for name, data in files.items():
+            if name.startswith("web/") or name in ("NOTICE", "runtime/LICENSE", "runtime/vendor/I2RT-LICENSE"):
+                target = root / name
+                target.parent.mkdir(exist_ok=True, parents=True)
+                target.write_bytes(data)
+        subprocess.run([sys.executable, "-B", str(HERE / "site/build_site.py"),
+                        "--web", str(root / "web"), "--out", str(out),
+                        "--download-base", base], check=True)
+
+    seen = set()
+    for path in out.rglob("*"):
+        check(not path.is_symlink(), "Unexpected public symlink")
+        if path.is_dir():
+            continue
+        name = path.relative_to(out).as_posix()
+        check(path.is_file() and name in PUBLIC_FILES, f"Unexpected public file: {name}")
+        data = path.read_bytes()
+        check(not LEAK.search(data) and not re.search(
+            rb'/api/|https?://127\.0\.0\.1|localhost:8791|<script src="station.js"', data, re.I),
+            f"Review local controls and private data in {name}")
+        seen.add(name)
+    check(seen == PUBLIC_FILES, f"Missing public assets: {sorted(PUBLIC_FILES - seen)}")
+    page = (out / "index.html").read_text()
+    check(page.count('id="follower"') == 1 and page.count('src="model/yam.js"') == 1 and
+          page.count('src="model/follower.js"') == 1, "Check public YAM viewer")
+    check(f'href="{base}/{PACKAGE}"' in page and "et102m://open" in page,
+          "Check public installation and local-console links")
+
+
+def build(out, cache=None, fetch=False):
+    check(cache is not None or not fetch, "--fetch requires --cache")
+    with output_dir(out) as stage:
+        files = snapshot()
+        kit_hash = pack(stage, files)
+        (stage / OFFLINE).write_text(portable(files), encoding="utf-8")
+        site(files, stage / "Ubuntu", "./downloads")
+        site(files, stage / "docs", RELEASE)
+        if cache is not None:
+            downloads = stage / "Ubuntu/downloads"
+            subprocess.run([sys.executable, "-B", str(HERE / "debian/build_deb.py"),
+                            "--kit", str(stage / ARCHIVE), "--kit-sha256", kit_hash,
+                            "--launcher-dir", str(HERE / "launcher"), "--cache", str(cache),
+                            "--output", str(downloads)] + (["--fetch"] if fetch else []), check=True)
+            check([f.name for f in downloads.iterdir()] == [PACKAGE], "Unexpected Ubuntu release files")
+            checksums(downloads)
+        check(digest((stage / ARCHIVE).read_bytes()) == kit_hash, "Release archive changed during build")
+        checksums(stage)
+    print(f"RC5 staging complete: {out}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True, help="New or empty candidate directory")
+    parser.add_argument("--cache", type=Path, help="Include the Ubuntu installer using this pinned wheel cache")
+    parser.add_argument("--fetch", action="store_true", help="Fetch missing pinned dependencies to the cache")
+    args = parser.parse_args()
+    build(args.out, args.cache, args.fetch)

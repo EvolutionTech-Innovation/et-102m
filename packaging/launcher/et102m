@@ -1,0 +1,255 @@
+#!/usr/bin/python3 -I
+"""Ubuntu entry point for the ET-102M single-user workstation."""
+import contextlib
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+import traceback
+
+APP = Path("/opt/evolution-tech/et-102m")
+HOME = Path.home()
+DATA = HOME / ".local/share/evolution-tech/et102m"
+STATE = HOME / ".local/state/evolution-tech/et102m"
+PORT = 8791
+URL = f"http://127.0.0.1:{PORT}/#teleop"
+OPEN = "/usr/bin/xdg-open"
+DIALOG = "/usr/bin/zenity"
+OS_ID = "/etc/os-release"
+CN = os.environ.get("LC_ALL", os.environ.get("LANG", "")).lower().startswith("zh")
+LOG = STATE / "launcher.log"
+
+
+def choose(en, zh):
+    return zh if CN else en
+
+
+def notice(message):
+    print(message, file=sys.stderr, flush=True)
+    if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        with contextlib.suppress(OSError):
+            subprocess.run([DIALOG, "--error", "--no-markup", "--title=ET-102M", "--text", message])
+
+
+def digest(value):
+    return hashlib.sha256(value).hexdigest()
+
+
+def installed_build():
+    # Select only known native distributions. Never form a path from a browser argument.
+    fields = {}
+    try:
+        with Path(OS_ID).open(encoding="utf-8") as release:
+            for line in release:
+                key, _, value = line.strip().partition("=")
+                if key in {"ID", "VERSION_ID"}:
+                    fields[key] = value.strip(chr(34) + chr(39))
+    except OSError:
+        pass
+    distro = fields.get("ID", "?")
+    os_ver = fields.get("VERSION_ID", "?")
+    cpu = platform.machine()
+    abi = f"{sys.version_info.major}.{sys.version_info.minor}"
+    detected = f"{distro} {os_ver} / {cpu} / Python {abi}"
+    required = {"22.04": "3.10", "24.04": "3.12"}.get(os_ver)
+    if distro != "ubuntu" or not required or cpu != "x86_64":
+        raise ValueError(choose(
+            f"Detected {detected}. ET-102M supports Ubuntu 22.04 or 24.04 LTS on Intel or AMD 64-bit computers.",
+            f"当前为 {detected}。ET-102M 支持 Intel 或 AMD 64 位电脑上的 Ubuntu 22.04 或 24.04 LTS。"))
+    if abi != required:
+        raise ValueError(choose(
+            f"Detected {detected}. This release of Ubuntu requires its system Python {required}. Contact your administrator.",
+            f"当前为 {detected}。请联系管理员检查该版本 Ubuntu 的系统 Python {required}。"))
+    profile = APP / "profiles" / os_ver
+    if (profile / "PYTHON_VERSION").read_text().strip() != required:
+        raise ValueError(choose("The Ubuntu package is incomplete. Reinstall ET-102M.",
+                                "安装包与当前系统不匹配，请重新安装 ET-102M。"))
+    fingerprint = (APP / "VERSION", APP / "kit/SHA256SUMS", profile / "PYTHON_VERSION",
+                   profile / "requirements.lock", profile / "wheelhouse.sha256")
+    key = digest(os_ver.encode() + b"\0" + b"\0".join(path.read_bytes() for path in fingerprint))
+    return DATA / key[:24], profile
+
+
+@contextlib.contextmanager
+def progress(version):
+    dialog = None
+    if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        with contextlib.suppress(OSError):
+            dialog = subprocess.Popen([DIALOG, "--progress", "--pulsate", "--no-cancel", "--auto-close",
+                                       "--title=ET-102M", "--text", choose(
+                                       f"Ubuntu {version} detected. Preparing the console and running offline tests…",
+                                       f"已识别 Ubuntu {version}，正在准备本机控制台并执行离线自检…")], stdin=subprocess.PIPE)
+    try:
+        yield
+    finally:
+        if dialog is not None:
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                dialog.communicate(b"100\n", timeout=4)
+            if dialog.poll() is None:
+                dialog.terminate()
+
+
+def setup(work, interpreter, profile):
+    # Venv shebangs contain absolute paths. Never relocate a prepared environment.
+    ready = work / "ready"
+    kit = work / "kit"
+    # Check the installed payload itself against the trusted package manifest.
+    # Missing files from a previous interrupted launch are rebuilt in place.
+    manifest = APP / "kit/SHA256SUMS"
+    if (ready.is_file() and ready.read_text().strip() == work.name and interpreter.is_file()
+            and (kit / "SHA256SUMS").is_file() and (kit / "SHA256SUMS").read_bytes() == manifest.read_bytes()
+            and subprocess.run(["/usr/bin/sha256sum", "--status", "-c", manifest], cwd=kit).returncode == 0
+            and subprocess.run([interpreter, "-I", "-B", "-c",
+                                "import serial, can, numpy, mujoco, sys; assert sys.prefix == sys.argv[1]",
+                                str(interpreter.parent.parent)], cwd=kit, timeout=30).returncode == 0):
+        return
+    with progress(profile.name), LOG.open("w") as out:
+        print(f"ET-102M • Ubuntu {profile.name} • Python {sys.version_info.major}.{sys.version_info.minor} • amd64", file=out, flush=True)
+        def run(cwd, *args):
+            subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                           check=True, timeout=360, env={**os.environ, "PIP_CONFIG_FILE": os.devnull,
+                                                        "PIP_NO_INDEX": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1"})
+        run(APP, "/usr/bin/sha256sum", "-c", profile / "wheelhouse.sha256")
+        run(APP / "kit", "/usr/bin/sha256sum", "-c", "SHA256SUMS")
+        work.mkdir(exist_ok=True, mode=0o700)
+        ready.unlink(missing_ok=True)
+        # This version directory belongs to the launcher. User profiles live separately.
+        if kit.exists():
+            shutil.rmtree(kit)
+        shutil.copytree(APP / "kit", kit)
+        run(kit, "/usr/bin/sha256sum", "-c", "SHA256SUMS")
+        run(kit, sys.executable, "-I", "-m", "venv", "runtime/.venv")
+        run(kit, interpreter, "-I", "-m", "pip", "install", "--no-cache-dir", "--no-index", "--no-deps",
+            "--require-hashes", "--find-links", APP / "wheels", "-r", profile / "requirements.lock")
+        run(kit, interpreter, "-I", "-m", "pip", "check")
+        run(kit / "runtime", interpreter, "-E", "-s", "-B", "-m", "unittest")
+        run(kit / "runtime", interpreter, "-E", "-s", "-B", "evt.py", "demo", "--sim")
+        run(kit, interpreter, "-E", "-s", "-B", "-m", "unittest", "discover", "-s", "tests")
+        ready.write_text(work.name + "\n")
+
+
+def browse():
+    try:
+        if subprocess.run([OPEN, URL], timeout=20).returncode == 0:
+            return
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    notice(choose("Open this address in a browser on this computer:\n", "请在本机浏览器打开下列地址：\n") + URL)
+
+
+def running():
+    # Only called while another launcher holds the per-user instance lock.
+    conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=2)
+    try:
+        expected = (STATE / "session.sha256").read_text().strip()
+        conn.request("GET", "/api/status")
+        response = conn.getresponse()
+        if response.status != 200:
+            return False
+        token = json.loads(response.read(262144))["token"]
+        return isinstance(token, str) and len(token) == 48 and digest(token.encode()) == expected
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
+def start(work):
+    sys.path.insert(0, str(work / "kit"))
+    from support import console
+    try:
+        server = console(PORT)
+    except OSError:
+        notice(choose(f"Port {PORT} is busy. Check for an existing workstation before trying again.",
+                      f"端口 {PORT} 已占用。请先核对是否已经开启了其他控制台。"))
+        return 1
+    marker = STATE / "session.sha256"
+    with server:
+        (STATE / "active-version").write_text((APP / "VERSION").read_text())
+        marker.write_text(digest(server.token.encode()))
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
+        try:
+            threading.Thread(target=browse, daemon=True).start()
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            marker.unlink(missing_ok=True)
+    return 0
+
+
+def main():
+    if sys.argv[1:] not in ([], ["et102m://open"], ["et102m://open/"]):
+        print("ET-102M accepts only et102m://open", file=sys.stderr)
+        return 2
+    if os.geteuid() == 0:
+        print("Run ET-102M as the desktop user.", file=sys.stderr)
+        return 2
+    os.umask(0o077)
+    os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
+    for key in list(os.environ):
+        if key.startswith(("PYTHON", "PIP_")) or key in {"VIRTUAL_ENV", "BROWSER", "LD_PRELOAD", "LD_LIBRARY_PATH"}:
+            os.environ.pop(key, None)
+    for folder in (DATA, STATE):
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chdir(HOME)
+    lock_path = STATE / "application.lock"
+    inherited = os.environ.pop("_ET102M_APP_FD", "")
+    if inherited.isdecimal() and 3 <= int(inherited) < 65536 and os.path.samestat(
+            os.fstat(int(inherited)), lock_path.stat()):
+        holder = os.fdopen(int(inherited), "a")
+        os.set_inheritable(holder.fileno(), False)
+    else:
+        holder = lock_path.open("a")
+    with holder as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            # A second launch during the first setup needs no second installer.
+            if running():
+                browse()
+                current = (STATE / "active-version")
+                if current.is_file() and current.read_text() != (APP / "VERSION").read_text():
+                    notice(choose("The previous version is still running. After stopping and securing all arms, sign out and back in to use the update.",
+                                  "已打开运行中的旧版。请先停止会话并确认机械臂已安全停稳，再注销并重新登录桌面启用新版。"))
+            elif (STATE / "session.sha256").exists():
+                notice(choose("Could not verify the running console. Check the workstation.",
+                              "无法验证正在运行的控制台，请检查本机工作站。"))
+                return 1
+            return 0
+        (STATE / "session.sha256").unlink(missing_ok=True)
+        work, profile = installed_build()
+        interpreter = work / "kit/runtime/.venv/bin/python"
+        if Path(sys.prefix) != interpreter.parent.parent:
+            setup(work, interpreter, profile)
+            # Preserve the same open file description across exec. No second setup can race us.
+            os.set_inheritable(lock.fileno(), True)
+            os.environ["_ET102M_APP_FD"] = str(lock.fileno())
+            if sys.prefix != sys.base_prefix:
+                raise RuntimeError("The workstation environment does not match the installed build.")
+            os.execv(interpreter, [str(interpreter), "-I", "-B", str(Path(__file__).resolve())])
+        return start(work)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except ValueError as exc:
+        notice(str(exc))
+        sys.exit(1)
+    except Exception:
+        traceback.print_exc()
+        with contextlib.suppress(OSError):
+            with LOG.open("a") as log:
+                traceback.print_exc(file=log)
+        notice(choose("Startup failed. See the local log:\n", "启动失败，请查看本机日志：\n") + str(LOG))
+        sys.exit(1)

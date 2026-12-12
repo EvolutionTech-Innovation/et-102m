@@ -1,0 +1,32 @@
+<section id="download" class="page inner" hidden>
+  <div class="kicker">ET-102M &nbsp; / &nbsp; YAM V1</div>
+  <h2 data-t="Install on Ubuntu|安装 Ubuntu 版"></h2>
+  <div class="install-grid">
+    <div>
+      <h3>Ubuntu 22.04 / 24.04 LTS</h3>
+      <p class="sub" data-t="The installer detects your Ubuntu version automatically.|安装程序会自动识别 Ubuntu 版本。"></p>
+      <div class="packages">
+        <a href="@base@/et102m-ubuntu-amd64.deb" download>
+          <span data-t="Download ET-102M|一键下载 ET-102M"></span><small>.deb</small><svg><use href="#down"/></svg>
+        </a>
+      </div>
+      <p class="sub"><span>Intel / AMD · x86-64</span>
+        <a class="link" href="@base@/SHA256SUMS" download>SHA256SUMS ↓</a></p>
+    </div>
+    <div>
+      <h3 data-t="After downloading|下载之后"></h3>
+      <ol class="setup-steps">
+        <li data-t="Open the .deb with Ubuntu’s software installer. Choose Install and confirm the system prompt.|用系统软件安装器打开 .deb，点「安装」并按系统提示确认。"></li>
+        <li><span data-t="In Applications, open |在应用菜单打开 "></span><strong>@menu@</strong><span data-t=". Your browser will open the local console.|，浏览器会打开本机控制台。"></span></li>
+      </ol>
+      <p class="sub" data-t="Stay online for installation. If your browser asks, allow it to open ET-102M. Opening the console sends no motion commands.|安装时请联网。如浏览器询问，请允许打开 ET-102M。启动控制台不会驱动机械臂。"></p>
+      <a href="#pair" class="link" data-t="Pairing guide ↗|配对指南 ↗"></a>
+    </div>
+  </div>
+  <div class="installed">
+    <a class="primary" href="et102m://open"><span data-t="Open console|打开本机控制台"></span><svg><use href="#arrUp"/></svg></a>
+    <div><span data-t="USB requires serial port access. Configure CAN before using YAM.|读取 USB 需要串口权限。使用 YAM 前请先配置 CAN。"></span>
+      <a class="link" href="#test" data-t="Check connections ↗|检查连接 ↗"></a>
+    </div>
+  </div>
+</section>

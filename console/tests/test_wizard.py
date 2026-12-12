@@ -1,0 +1,242 @@
+"""Run the PTY interface only against an isolated command fixture.
+
+No physical device is opened and all generated files are in TemporaryDirectory.
+"""
+
+import ast
+import json
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+import wizard
+
+PORT = "/dev/serial/by-path/fixture-0"
+SERIAL = "fixture-CAN"
+DEVICES = dict(
+    ports=[dict(path=PORT, tty="/dev/ttyUSB33")], cans=[dict(serial=SERIAL, channel="can8", up=True)]
+)
+PAIR = dict(action="pair", side="left", port=PORT, serial=SERIAL, button="off")
+
+# For pairing, use the shipping capture routine and feed synthetic samples
+# without importing any serial library. The follower is a no-I/O stand-in.
+FAKE = r"""
+import json
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+assert sys.stdin.isatty()
+assert not sys.flags.optimize
+mode=sys.argv[1]
+print("Fixture arguments",json.dumps(sys.argv[1:]),flush=True)
+try:
+    if mode=='pair':
+        import equipment
+        equipment.CONFIG=Path(__file__).parent/'paired.json'
+        equipment.identity=lambda cfg: ("fixture0","can8")
+        class Fake:
+            def __init__(self,port,button):
+                self.samples=iter(x for x in [0.,30.,60.,0.] for _ in range(18))
+            def read(self):
+                return dict(angles_deg=[0.]*6+[next(self.samples)],button_raw=None)
+            def close(self):
+                pass
+        equipment.Leader=Fake
+        equipment.pair(SimpleNamespace(side=sys.argv[2],port=sys.argv[4],can_serial=sys.argv[6],button=sys.argv[8]),{})
+    elif mode=="check":
+        print("Read only",flush=True)
+        time.sleep(.04)
+    elif mode in ("trial","adapt"):
+        if input('Type ENABLE to confirm. ')!='ENABLE':
+            sys.exit(3)
+        print('FOLLOWING. Park and support before Ctrl+C. Torque will switch off.',flush=True)
+        try:
+            while True:
+                time.sleep(.03)
+        except KeyboardInterrupt:
+            print('Fixture normal shutdown complete',flush=True)
+        if mode=='trial':
+            if input('All joints, signs, grip, hold, left/right and shutdown verified? Type PASS. ')!='PASS':
+                sys.exit(4)
+            print('Fixture accepted',flush=True)
+except KeyboardInterrupt:
+    sys.exit(130)
+"""
+
+
+class WizardTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.kit = Path(tmp.name)
+        self.runtime = self.kit / "runtime"
+        py = self.runtime / ".venv/bin/python"
+        py.parent.mkdir(parents=True)
+        py.symlink_to(sys.executable)
+        self.script = self.runtime / "evt.py"
+        self.script.write_text(FAKE)
+        shutil.copy2(wizard.ROOT / "wizard.py", self.kit / "wizard.py")
+        for name in ("leader.py", "mapping.py", "equipment.py"):
+            shutil.copy2(wizard.RUNTIME / name, self.runtime / name)
+        path = self.runtime / "vendor/i2rt/robot_models/arm/yam/v1/yam.xml"
+        path.parent.mkdir(parents=True)
+        shutil.copy2(wizard.RUNTIME / path.relative_to(self.runtime), path)
+        for item in (
+            patch.object(wizard, "ROOT", self.kit),
+            patch.object(wizard, "RUNTIME", self.runtime),
+            patch.object(wizard, "LOCK", self.kit / "hardware.lock"),
+            patch.object(wizard, "_devices", return_value=DEVICES),
+        ):
+            item.start()
+            self.addCleanup(item.stop)
+        self.w = wizard.Wizard()
+        self.addCleanup(self.w.close)
+
+    def wait(self, state=None, key=None):
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            snap = self.w.status()
+            if key and (snap["prompt"] or {}).get("key") == key:
+                return snap
+            if state is not None and snap["state"] == state:
+                return snap
+            if not snap["active"]:
+                break
+            time.sleep(0.01)
+        self.fail(f"Expected {state} or {key}, received {snap}")
+
+    def answer(self, key, value):
+        snap = self.wait(key=key)
+        return self.w.submit(
+            dict(action="answer", id=snap["id"], nonce=snap["prompt"]["nonce"], value=value)
+        )
+
+    def test_real_calibration_prompts(self):
+        self.assertTrue(self.w.devices()["installed"])
+        self.w.submit(PAIR)
+        for key in ("closed", "comfort", "open", "reclose"):
+            self.answer(key, "")
+        with self.assertRaises(wizard.WizardError):
+            self.answer("save", "right")
+        self.answer("save", "left")
+        self.wait("done")
+        record = json.loads((self.runtime / "paired.json").read_text())
+        self.assertEqual(record["left"]["grip_deg"], [0.0, 30.0, 60.0])
+        self.assertNotIn("verified", record["left"])
+
+    def test_fixed_check(self):
+        self.w.submit(dict(action="check", side="both"))
+        result = self.wait("done")
+        self.assertIn('["check", "--side", "both", "--seconds", "15"]', result["lines"][0])
+
+    def test_trial_reload_stop_and_confirm(self):
+        self.w.submit(dict(action="trial", side="right"))
+        snap = self.wait(key="enable")
+        self.assertEqual(snap["prompt"]["nonce"], self.w.status()["prompt"]["nonce"])
+        with self.assertRaises(wizard.WizardError):
+            self.answer("enable", "ENABLE\nPASS")
+        self.answer("enable", "ENABLE")
+        self.wait("running")
+        self.w.submit(dict(action="stop", id=snap["id"]))
+        self.wait(key="pass")
+        self.assertFalse(self.w.stopping)
+        self.assertEqual(self.w.stop_at, 0)
+        with self.assertRaises(wizard.WizardError):
+            self.w.submit(
+                dict(action="answer", id=snap["id"], nonce=snap["prompt"]["nonce"], value="PASS")
+            )
+        self.answer("pass", "PASS")
+        self.assertIn("Fixture accepted", self.wait("done")["lines"])
+
+    def test_cancel_trial_never_accepts(self):
+        self.w.submit(dict(action="trial", side="right"))
+        self.answer("enable", "ENABLE")
+        snap = self.wait("running")
+        self.w.submit(dict(action="cancel", id=snap["id"]))
+        self.assertNotIn("Fixture accepted", self.wait("cancelled")["lines"])
+
+    def test_adapt_reject_parallel_and_stale_controls(self):
+        self.w.submit(dict(action="run", side="auto"))
+        snap = self.wait(key="enable")
+        self.assertTrue(self.w.devices()["busy"])
+        for body in (dict(action="cancel", id="old-session"), dict(action="run", side="right"), PAIR):
+            with self.assertRaises(wizard.WizardError):
+                self.w.submit(body)
+        self.answer("enable", "ENABLE")
+        self.wait("running")
+        self.w.submit(dict(action="stop", id=snap["id"]))
+        result = self.wait("done")
+        self.assertIn('["adapt", "--side", "auto", "--run"]', result["lines"][0])
+        self.assertIn("Fixture normal shutdown complete", result["lines"])
+
+    def test_paused_requires_stop_and_does_not_resume(self):
+        self.script.write_text(
+            FAKE.replace(
+                "        try:\n            while True:",
+                f"        print({wizard.PAUSE!r}, flush=True)\n"
+                f"        print({wizard.FOLLOWING!r}, flush=True)\n"
+                "        try:\n            while True:",
+            )
+        )
+        self.w.submit(dict(action="run", side="right"))
+        self.answer("enable", "ENABLE")
+        snap = self.wait("paused")
+        self.assertTrue(snap["active"])
+        self.w.submit(dict(action="stop", id=snap["id"]))
+        self.assertIn("frozen", self.wait("error")["error"])
+
+    def test_expiry_never_enables(self):
+        with patch.dict(wizard.EXPIRY, enable=0.12):
+            self.w.submit(dict(action="run", side="right"))
+            self.wait(key="enable")
+            result = self.wait("error")
+            self.assertIn("expired", result["error"])
+            self.assertNotIn(wizard.FOLLOWING, result["lines"])
+
+    def test_nonzero_exit_and_no_restart(self):
+        self.script.write_text("import sys\nsys.exit('Fixture: fault')")
+        self.w.submit(dict(action="trial", side="left"))
+        failure = self.wait("error")
+        self.assertIn("fault", failure["error"])
+        self.assertFalse(failure["active"])
+
+    def test_whitelist(self):
+        for value in (
+            dict(action="exec", side="both"),
+            dict(action="run", side="other"),
+            dict(action="trial", side="both"),
+            dict(PAIR, button="unknown"),
+            dict(PAIR, serial="anything"),
+            dict(PAIR, port=PORT + "\nx"),
+            dict(action="check", side="both", argv=[]),
+            dict(action="answer", value="ENABLE"),
+        ):
+            with self.assertRaises(wizard.WizardError):
+                self.w.submit(value)
+        self.assertEqual(self.w.status()["state"], "idle")
+
+    def test_service_shutdown(self):
+        self.w.submit(dict(action="run", side="left"))
+        self.answer("enable", "ENABLE")
+        self.wait("running")
+        self.w.close()
+        self.assertIn("Fixture normal shutdown complete", self.wait("cancelled")["lines"])
+
+
+class FixedPrompts(unittest.TestCase):
+    def test_native_enable_and_pass_match(self):
+        ast_data = ast.parse((wizard.RUNTIME / "session.py").read_text())
+        strings = {
+            node.value
+            for node in ast.walk(ast_data)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        }
+        for _, prompt, _ in wizard._prompts("trial", "left"):
+            self.assertIn(prompt, strings)
+        self.assertIn(wizard.FOLLOWING, strings)
+        self.assertIn(wizard.PAUSE, strings)

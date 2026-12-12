@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv*/
+*.egg-info/
+/cache/
+/dist/
+/build/
+.env
+*.deb
+*.whl
+*.tar.gz
+*.zip
+.idea/
+.DS_Store

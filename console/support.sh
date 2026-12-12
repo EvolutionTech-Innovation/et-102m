@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+py=python3
+if [ -x runtime/.venv/bin/python ]; then py=runtime/.venv/bin/python; fi
+exec "$py" -B support.py "$@"

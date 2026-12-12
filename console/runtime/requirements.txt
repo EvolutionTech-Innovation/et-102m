@@ -1,0 +1,7 @@
+pyserial==3.5
+numpy==2.2.6
+python-can==4.5.0
+mujoco==3.4.0
+PyYAML==6.0.4
+dm-env==1.6
+mcap-ros2-support==0.7.0

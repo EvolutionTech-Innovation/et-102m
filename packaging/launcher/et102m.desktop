@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=ET-102M
+GenericName=Local support console
+GenericName[zh_CN]=本机控制台
+Comment=Open the Evolution Tech workstation in your browser
+Comment[zh_CN]=在浏览器中打开自然选择本机控制台
+TryExec=/usr/bin/et102m
+Exec=/usr/bin/et102m %u
+Icon=/opt/evolution-tech/et-102m/kit/web/mark.svg
+Terminal=false
+Categories=Utility;
+MimeType=x-scheme-handler/et102m;
+StartupNotify=false

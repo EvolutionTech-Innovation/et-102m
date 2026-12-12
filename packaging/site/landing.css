@@ -1,0 +1,70 @@
+/* Only the storefront uses these styles. */
+#download {max-width:1040px;padding-top:clamp(35px,9vh,110px)}
+#download h2 {font-weight:500;font-size:clamp(36px,5vw,66px);line-height:1.1;letter-spacing:-.046em;margin:18px 0 clamp(32px,7vh,74px)}
+.install-grid {display:grid;grid-template-columns:1fr 1fr;gap:clamp(44px,8vw,120px)}
+.install-grid h3 {margin-top:0;font-weight:500;font-size:20px;letter-spacing:-.02em}
+.packages {margin-top:20px}
+.packages a,.sub,.installed {display:flex;align-items:center;gap:12px}
+.packages a {background:var(--tint);color:#08171f;border-radius:6px;padding:15px 20px;font-weight:600}
+.packages a span {font-size:17px;white-space:nowrap;letter-spacing:-.025em}
+.packages svg,.installed svg {color:var(--tint);height:21px;width:21px}
+.packages small {font:13px var(--mono);white-space:nowrap;margin-left:auto;color:#214154}
+.packages svg {color:inherit}
+.packages a:hover {background:#aff0ff}
+.installed .primary:hover {color:var(--tint)}
+.sub {color:var(--muted);justify-content:space-between;font-size:13px;flex-wrap:wrap;margin-top:16px}
+.setup-steps {padding:0;list-style:none;counter-reset:step}
+.setup-steps li {margin:15px 0;padding-left:34px;position:relative;color:#d1d8de}
+.setup-steps li::before {position:absolute;left:0;top:4px;content:counter(step,decimal-leading-zero);counter-increment:step;color:var(--tint);font:13px var(--mono)}
+.install-grid div > a.link {display:inline-block;font-size:14px;margin-top:8px}
+.installed {border-top:1px solid var(--line);margin-top:clamp(30px,7vh,74px);padding-top:24px;gap:24px;color:#b9c3cd;font-size:14px;flex-wrap:wrap}
+.link:hover {text-decoration:underline;text-underline-offset:.25em}
+.go {position:relative}
+#firstRun {position:absolute;left:0;top:calc(100% + 12px);font-size:13px;line-height:1.4;color:#b4bec7;white-space:nowrap;pointer-events:none}
+@media (max-width:960px){
+  .go .primary {gap:7px}
+  .go .tertiary {gap:4px}
+}
+@media (max-width:760px){
+  .go {gap:16px}
+  #firstRun {font-size:12px;top:calc(100% + 8px);left:50%;transform:translateX(-50%)}
+  .go .primary {padding-inline:14px}
+  .install-grid {grid-template-columns:1fr;gap:32px}
+  .installed {gap:16px}
+  .packages a {gap:8px;padding:14px 16px}
+  .packages small {font-size:11px}
+}
+@media (max-width:365px){
+  .go {gap:9px}
+  .go a {font-size:13px}
+  .go .primary {padding-inline:10px}
+  .go .primary svg {width:16px}
+  nav {gap:8px}
+  .sub {gap:5px;font-size:12px}
+}
+
+@media (max-width:760px) and (max-aspect-ratio:3/2), (max-width:760px) and (min-height:551px){
+  .go {position:absolute;top:calc(max(100svh - var(--bar),535px) - clamp(21px,4svh,44px) - 88px)}
+  #homeModel {bottom:98px}
+}
+@media (max-width:760px) and (max-height:640px) and (orientation:portrait){
+  #overview {min-height:462px}
+  .go {top:calc(max(100svh - var(--bar),462px) - clamp(21px,4svh,44px) - 82px)}
+  #homeModel {inset:116px 0 92px}
+}
+@media (max-width:760px){
+  #download {padding-top:32px}
+  .installed {margin-top:26px;padding-top:18px}
+}
+@media (max-width:760px) and (max-height:550px) and (min-aspect-ratio:3/2){
+  .go {position:relative;top:auto;left:0}
+}
+@media (max-width:760px) and (max-height:550px) and (min-aspect-ratio:3/2){
+  header {gap:12px;padding-inline:3vw}
+  nav {gap:11px}
+  nav a {font-size:12px}
+  .brand {font-size:14px}
+  .go {display:grid;gap:2px}
+  .go .tertiary {justify-content:center}
+  #firstRun {white-space:normal;position:static;transform:none;width:180px;text-align:center}
+}

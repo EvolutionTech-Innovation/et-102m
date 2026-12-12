@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en" data-portable><head>
 <meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Explore the Evolution Tech ET-102M HD leader arm in 3D, check wiring and install the Ubuntu console for YAM teleoperation."><link rel="canonical" href="https://evolutiontech-innovation.github.io/et-102m/">
+<meta name="description" content="Explore the Evolution Tech ET-102M HD leader arm in 3D, check wiring and install the open-source Ubuntu console for YAM teleoperation."><link rel="canonical" href="https://evolutiontech-innovation.github.io/et-102m/">
 <meta name="theme-color" content="#101214"><title>ET-102M · Evolution Tech</title>
 <link rel="stylesheet" href="style.css"><link rel="icon" href="mark.svg">
 </head>
@@ -31,7 +31,7 @@
 <div class="kicker"><i></i><span data-t="HD LEADER ARM|HD 遥操作主臂"></span></div>
 <h1>ET-102M</h1>
 <div class="spec"><span data-t="6+1 DOF|6+1 自由度"></span><b></b>UART / TTL</div>
-<div class="go"><a href="https://github.com/EvolutionTech-Innovation/et-102m-releases/releases/download/et102m-v1.0.0-rc4-ubuntu1/et102m-ubuntu-amd64.deb" class="primary" download aria-describedby="firstRun"><span data-t="Download for Ubuntu|一键下载 Ubuntu 版"></span><svg><use href="#down"/></svg></a><a href="et102m://open" class="tertiary"><span data-t="Open console|打开本机控制台"></span><svg><use href="#arrUp"/></svg></a><small id="firstRun" data-t="RC4 .deb · Sign in with customer access.|RC4 .deb · 请先登录获邀的 GitHub 账号。"></small></div>
+<div class="go"><a href="https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc5-ubuntu1/et102m-ubuntu-amd64.deb" class="primary" download aria-describedby="firstRun"><span data-t="Download for Ubuntu|一键下载 Ubuntu 版"></span><svg><use href="#down"/></svg></a><a href="et102m://open" class="tertiary"><span data-t="Open console|打开本机控制台"></span><svg><use href="#arrUp"/></svg></a><small id="firstRun" data-t="RC5 prerelease · Open the .deb in Ubuntu.|RC5 预发布版 · 请在 Ubuntu 打开 .deb。"></small></div>
 </div>
 <div class="hint"><svg><use href="#drag"/></svg><span data-t="Drag to rotate|拖动旋转"></span><i></i><span data-t="Scroll to zoom|滚动缩放"></span></div>
 <a id="alert" hidden href="#diagnostics"></a>
@@ -99,17 +99,15 @@
   <div class="install-grid">
     <div>
       <h3>Ubuntu 22.04 / 24.04 LTS</h3>
-      <p class="sub" data-t="RC4 prerelease · For supervised evaluation. Hardware validation pending.|RC4 预发布版 · 供现场监督试用，实机验收待完成。"></p>
-      <p class="sub" data-t="Accept your invitation and sign in with the invited GitHub account before downloading. If you see a 404, check account access.|下载前请接受邀请并登录获邀的 GitHub 账号。如遇 404，请核对账号和授权。"></p>
-      <p><a class="link" href="https://github.com/login" target="_blank" rel="noopener noreferrer" data-t="Sign in to GitHub ↗|登录 GitHub ↗"></a></p>
+      <p class="sub" data-t="RC5 prerelease · Free download, no sign-in. Supervised evaluation only. Hardware validation pending.|RC5 预发布版 · 免登录免费下载。仅供现场监督试用，实机验收待完成。"></p>
       <div class="packages">
-        <a href="https://github.com/EvolutionTech-Innovation/et-102m-releases/releases/download/et102m-v1.0.0-rc4-ubuntu1/et102m-ubuntu-amd64.deb" download>
+        <a href="https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc5-ubuntu1/et102m-ubuntu-amd64.deb" download>
           <span data-t="Download ET-102M|一键下载 ET-102M"></span><small>.deb</small><svg><use href="#down"/></svg>
         </a>
       </div>
       <p class="sub"><span>Intel / AMD · x86-64</span>
-        <a class="link" href="https://github.com/EvolutionTech-Innovation/et-102m-releases/releases/download/et102m-v1.0.0-rc4-ubuntu1/SHA256SUMS" download>SHA256SUMS ↓</a></p>
-      <p class="sub"><a class="link" href="https://github.com/EvolutionTech-Innovation/et-102m/blob/main/RELEASE.md" data-t="RC4 release notes ↗|RC4 发布说明 ↗"></a></p>
+        <a class="link" href="https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc5-ubuntu1/SHA256SUMS" download>SHA256SUMS ↓</a></p>
+      <p class="sub"><a class="link" href="https://github.com/EvolutionTech-Innovation/et-102m" data-t="Source code ↗|源代码 ↗"></a> · <a class="link" href="https://github.com/EvolutionTech-Innovation/et-102m/blob/main/RELEASE.md" data-t="RC5 release notes ↗|RC5 发布说明 ↗"></a></p>
     </div>
     <div>
       <h3 data-t="After downloading|下载之后"></h3>
@@ -128,7 +126,39 @@
     </div>
   </div>
 </section>
-<section id="guide" class="page inner" hidden><div class="heading"><h2 data-t="Guide|使用指南"></h2><span class="kicker">ET-102M</span></div><div id="manual"></div><div id="credits"><details><summary data-t="Model credits and licenses|模型来源与许可"></summary><pre># ET-102M · HD leader parts locator
+<section id="guide" class="page inner" hidden><div class="heading"><h2 data-t="Guide|使用指南"></h2><span class="kicker">ET-102M</span></div><div id="manual"></div><div id="credits"><details><summary data-t="Model credits and licenses|模型来源与许可"></summary><pre>ET-102M
+Copyright 2026 Evolution Tech
+
+Evolution Tech&#x27;s software in this distribution is provided under the
+Apache License, Version 2.0 (LICENSE, or runtime/LICENSE in the standalone kit).
+This covers the public Python SDK and our original control, UI and packaging code.
+The license does not grant rights to Evolution Tech&#x27;s trademarks or logo,
+the hardware designs, the display mesh, or third-party materials.
+
+References to runtime/ and web/ are relative to console/ in the source repository.
+The reduced and modified I2RT runtime and YAM geometry retain their MIT
+license. See runtime/vendor/I2RT-LICENSE and runtime/README.md.
+Three.js retains its MIT license. See web/model/THIRD_PARTY.txt.
+See web/model/MODEL.md for display geometry provenance and attribution.
+Brand artwork, renders and the leader display mesh are supplied for this
+product guide and controller. No separate CAD or manufacturing license is
+granted. The same terms apply to the assets copied to docs/ for the website.
+Python dependencies retain their own licenses. The Ubuntu package includes
+additional notices under /usr/share/doc/et102m/.
+
+
+MIT License
+
+Copyright (c) I2RT Robotics
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+# ET-102M · HD leader parts locator
 
 Drag the arm to turn the view. Use the wheel to zoom and double-click the background to reset the camera. Click a housing or a label to identify a section. Click a visible cable to inspect its two endpoints. If the labels are enabled, keyboard users can tab to a label and press Enter. 
 
@@ -170,6 +200,11 @@ The ET-102M body, mounting plate, grip, switch enclosure and raised brand mark u
 
 Three.js r180 is bundled under its MIT license in [THIRD_PARTY.txt](THIRD_PARTY.txt). That license applies to the rendering library only.
 
+The YAM v1 viewer and its linear gripper geometry derive from I2RT Robotics.
+Their MIT license is embedded in yam.js. Copyright 2026 Evolution Tech.
+Our viewer code is Apache-2.0. The leader display mesh, artwork and
+trademarks are excluded from the software license.
+
 
 The MIT License
 
@@ -194,24 +229,208 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 
-Evolution Tech Software License
 
-Copyright (c) 2026 Evolution Tech. All rights reserved.
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
 
-This software and its accompanying documentation are proprietary products of
-Evolution Tech. They are provided to customers under a license agreement and may
-only be used, copied or distributed as expressly permitted by that agreement.
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 
-No part of this software may be reverse engineered, decompiled or redistributed
-without prior written consent of Evolution Tech.
+   1. Definitions.
 
-THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
-FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+      &quot;License&quot; shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
 
-This license applies only to Evolution Tech code. The separately licensed
-I2RT components in vendor/i2rt retain their own terms and copyright notice.
-See vendor/I2RT-LICENSE.
+      &quot;Licensor&quot; shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      &quot;Legal Entity&quot; shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      &quot;control&quot; means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      &quot;You&quot; (or &quot;Your&quot;) shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      &quot;Source&quot; form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      &quot;Object&quot; form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      &quot;Work&quot; shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      &quot;Derivative Works&quot; shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      &quot;Contribution&quot; shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, &quot;submitted&quot;
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as &quot;Not a Contribution.&quot;
+
+      &quot;Contributor&quot; shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a &quot;NOTICE&quot; text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an &quot;AS IS&quot; BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets &quot;[]&quot;
+      replaced with your own identifying information. (Don&#x27;t include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same &quot;printed page&quot; as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the &quot;License&quot;);
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an &quot;AS IS&quot; BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
 </pre></details></div></section>
 </main>
 <script src="model/yam.js"></script><script src="model/arm.js"></script><script src="guides.js"></script><script src="app.js"></script><script src="model/follower.js"></script>

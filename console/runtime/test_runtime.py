@@ -1,0 +1,617 @@
+"""Offline tests only. No hardware device or physical CAN interface is used."""
+
+import json
+import math
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from equipment import LIMITS, digest, identity, lock, mapping, ready_can, save
+from leader import MONITOR, Button, Gap, Leader, hold_packet, read_frames, request
+from mapping import FollowerTarget, aligned
+from session import confirmed, disable, read_yam
+
+DEFAULT = dict(
+    reference_deg=[0] * 6,
+    grip_deg=[0.0, 30.0, 60.0],
+    order=list(range(6)),
+    signs=[-1, 1, -1, -1, 1, -1],
+    button="off",
+    port="usb-A",
+    can_serial="TEST01",
+)
+
+
+def reply(sid, raw):
+    data = b"\x05\x1c\x16\x10" + MONITOR.pack(sid, 12000, 0, 0, 0, 0, raw, 0)
+    return data + bytes([sum(data) & 255])
+
+
+def sample(n, axis=0.0, handle=0.0):
+    a = [axis, 0, 0, 0, 0, 0, handle]
+    return dict(
+        source_id=n,
+        timestamp_ns=time.time_ns(),
+        position=a,
+        angles_deg=list(map(math.degrees, a)),
+        button_raw=0,
+    )
+
+
+class TestSerial(unittest.TestCase):
+    def test_continuous_100hz_momentary(self):
+        for low in (0, 90):
+            b = Button("momentary")
+            # Continuous readings, no gaps. Four physical presses.
+            for i in range(200):
+                expected = bool((i // 40) % 2)
+                value = 180 if i >= 40 and i % 40 < 12 else low
+                self.assertEqual(expected, b.update(value, i * 0.01), i)
+
+    def test_latching(self):
+        b = Button("latching")
+        for i in range(200):
+            value = 180 if (i // 40) % 2 else 90
+            self.assertEqual(value == 180, b.update(value, i * 0.01))
+
+    def test_rejects_stuck_button(self):
+        with self.assertRaises(ValueError):
+            Button("momentary").update(180, 0)
+        self.assertFalse(Button("off").update(None, 0))
+        with self.assertRaises(ValueError):
+            Button("latching").update(37, 0)
+
+    def test_partial_crc_duplicate(self):
+        sample = reply(3, -172)
+        buf = bytearray(b"garbage") + sample[:10]
+        out = {}
+        read_frames(buf, [3, 4], out)
+        self.assertFalse(out)
+        buf.extend(sample[10:] + reply(4, 1)[:-1] + b"\x00" + reply(4, 15))
+        read_frames(buf, [3, 4], out)
+        self.assertEqual(out, {3: -17.2, 4: 1.5})
+        with self.assertRaises(ValueError):
+            read_frames(bytearray(sample), [3, 4], out)
+
+    def test_invalid_encoder_marker(self):
+        out = {}
+        read_frames(bytearray(reply(2, -235929599)), [2], out)
+        self.assertEqual(out, {})
+
+    def test_wire(self):
+        self.assertEqual(request(range(8))[:-1].hex(), "124c190b1601080001020304050607")
+        data = hold_packet([0] * 6)
+        self.assertEqual(data[4:7], b"\x0e\x0f\x06")
+        self.assertEqual(list(data[7:-1:15]), list(range(6)))
+        self.assertEqual(data[-1], sum(data[:-1]) & 255)
+
+    def test_gap_never_substitutes_zero(self):
+        from leader import status
+
+        obj = Leader.__new__(Leader)
+        obj.ids = list(range(8))
+        obj.stats = status("latching")
+        obj.deadline = 0
+        frames = b"".join(reply(i, 10 * i) for i in range(4))
+        obj.serial = SimpleNamespace(
+            reset_input_buffer=lambda: None, read=lambda n: frames, write=len, in_waiting=len(frames)
+        )
+        with patch("leader.select.select", side_effect=[([True], [], []), ([], [], [])]):
+            with self.assertRaises(Gap):
+                obj.read()
+        self.assertEqual(obj.stats["received"], list(range(4)))
+        self.assertEqual(obj.stats["missing"], list(range(4, 8)))
+        self.assertEqual(obj.stats["angles_deg"], [])
+        self.assertEqual(obj.stats["button"], "missing")
+        self.assertEqual(obj.stats["last_missing_group"], list(range(4, 8)))
+        frames = b"".join(reply(i, 0) for i in range(8))
+        with patch("leader.select.select", return_value=([True], [], [])):
+            obj.read()
+        self.assertEqual(obj.stats["last_missing_group"], list(range(4, 8)))
+        self.assertFalse(obj.stats["missing"])
+
+
+class TestControl(unittest.TestCase):
+    def setUp(self):
+        self.target = FollowerTarget(mapping(DEFAULT, True), [0] * 7)
+        self.t = self.target.t
+
+    def test_pairing_integrity(self):
+        with self.assertRaises(ValueError):
+            mapping(DEFAULT, False)
+        c = dict(DEFAULT, verified=digest(DEFAULT))
+        self.assertEqual(mapping(c, False).limits, LIMITS)
+        for field, data in [
+            ("port", "B"),
+            ("can_serial", "SECOND"),
+            ("signs", [1] * 6),
+            ("button", "momentary"),
+        ]:
+            with self.assertRaises(ValueError):
+                mapping(dict(c, **{field: data}), False)
+
+    def test_handle(self):
+        for values in ([0, 30, 60], [60, 30, 0]):
+            m = mapping(dict(DEFAULT, grip_deg=values), True)
+            for raw, expected in zip(values, [0, 0.70, 1.0]):
+                self.assertAlmostEqual(m.map_position([0] * 6 + [math.radians(raw)])[-1], expected)
+
+    def test_axes_and_limit(self):
+        m = self.target.mapping
+        for j, sgn in enumerate(DEFAULT["signs"]):
+            q = [0] * 7
+            q[j] = sgn * 0.06
+            self.assertAlmostEqual(m.map_position(q)[j], 0.06)
+            q[j] *= 10
+            self.assertAlmostEqual(m.map_position(q)[j], math.radians(8))
+
+    def test_hold_and_unlock(self):
+        q = self.target.step(sample(1, -0.03), False, self.t + 0.01)
+        self.assertEqual(q, self.target.step(sample(2, -0.05), True, self.t + 0.02))
+        self.assertGreater(self.target.step(sample(3, -0.05), False, self.t + 0.03)[0], q[0])
+
+    def test_recovery(self):
+        self.target.step(sample(1), False, self.t)
+        self.target.missing(Gap([4]), self.t + 0.01)
+        for i in range(2, 4):
+            self.assertIsNone(self.target.step(sample(i), False, self.t + i * 0.01))
+        self.assertIsNotNone(self.target.step(sample(4), False, self.t + 0.04))
+
+    def test_recovery_refuses_jumps(self):
+        self.target.step(sample(1), False, self.t)
+        self.target.missing(Gap([4]), self.t)
+        for i in range(2, 4):
+            self.target.step(sample(i, 0.2), False, self.t + i * 0.01)
+        with self.assertRaises(RuntimeError):
+            self.target.step(sample(4, 0.2), False, self.t + 0.04)
+
+    def test_stale(self):
+        a = sample(1)
+        a["timestamp_ns"] -= 120_000_000
+        with self.assertRaises(ValueError):
+            self.target.step(a, False, self.t)
+
+    def test_arm_gate(self):
+        for a in (sample(1, axis=0.07), sample(1, handle=0.07)):
+            with self.assertRaises(ValueError):
+                aligned(DEFAULT, a)
+        with self.assertRaises(ValueError):
+            FollowerTarget(mapping(DEFAULT, True), [0.10] + [0] * 6)
+        state = dict(state="running", tested=list(range(1, 8)), parked=True)
+        self.assertFalse(confirmed(state, "latching"))
+        self.assertTrue(confirmed(state, "off"))
+        self.assertTrue(confirmed(dict(state, lock_cycles=2), "latching"))
+
+
+class TestOwnership(unittest.TestCase):
+    def test_lock_and_status(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "hardware.lock"
+            with lock(path), self.assertRaises(RuntimeError), lock(path):
+                self.fail("Lock failed")
+            with lock(path):
+                pass
+            save(Path(root) / "state", {"id": 4})
+            self.assertEqual(json.loads((Path(root) / "state").read_text()), {"id": 4})
+
+    def test_serial_order(self):
+        ports = {"usb-A": "ttyUSB0"}
+        with patch("equipment.inventory", return_value=(ports, {"can2": "TEST01", "can0": "TEST02"})):
+            self.assertEqual(identity(DEFAULT), ("ttyUSB0", "can2"))
+        with patch("equipment.inventory", return_value=(ports, {"can2": "TEST01", "can1": "TEST01"})):
+            with self.assertRaises(ValueError):
+                identity(DEFAULT)
+
+    def test_bitrate(self):
+        for rate in [1000000, 500000]:
+            payload = [
+                dict(
+                    flags=["UP"],
+                    linkinfo=dict(info_data=dict(state="ERROR-ACTIVE", bittiming=dict(bitrate=rate))),
+                )
+            ]
+            with (
+                patch("equipment.subprocess.check_output", return_value=json.dumps(payload)),
+                patch("equipment.Path.glob", return_value=[]),
+            ):
+                if rate == 1000000:
+                    ready_can("can0")
+                else:
+                    with self.assertRaises(ValueError):
+                        ready_can("can0")
+
+
+class TestI2rt(unittest.TestCase):
+    def test_shutdown_all_ids_even_after_timeout(self):
+        with (
+            patch("equipment.inventory", return_value=({}, dict(can0="TEST01"))),
+            patch("i2rt.motor_drivers.dm_driver.DMSingleMotorCanInterface") as cls,
+        ):
+            cls.return_value.motor_off.side_effect = [
+                None,
+                None,
+                TimeoutError(),
+                None,
+                None,
+                None,
+                None,
+            ]
+            with self.assertRaises(RuntimeError):
+                disable(DEFAULT, "can0")
+            self.assertEqual(
+                [x.args[0] for x in cls.return_value.motor_off.call_args_list], list(range(1, 8))
+            )
+            cls.return_value.close.assert_called_once()
+
+    def test_block_config_writes(self):
+        from i2rt.motor_config_tool import dm_motor_registers as regs
+        from i2rt.motor_drivers import dm_driver as dm
+
+        for fn, args in [
+            (regs.write_register, (None, 1, 1, 1)),
+            (regs.save_register_to_flash, (None, 1, 1)),
+            (dm.startup_guard, ()),
+        ]:
+            with self.assertRaises(RuntimeError):
+                fn(*args)
+
+    @patch("builtins.print")
+    def test_fake_bus(self, _quiet):
+        # Run the vendor motor chain, startup grip travel, physics and command loop.
+        # All CAN I/O is replaced by a pure in-memory plant.
+        import numpy as np
+        from i2rt.motor_drivers import dm_driver as dm
+        from i2rt.robots.get_robot import get_yam_robot
+
+        class Plant:
+            def __init__(self, **kwargs):
+                self.p = 0.0
+
+            def _drain_bus(self, **kwargs):
+                pass
+
+            def motor_on(self, motor_id, motor_type):
+                return self.set_control(motor_id, motor_type)
+
+            def set_control(self, motor_id, motor_type, torque=0.0, kp=0.0, pos=0.0, **kwargs):
+                if motor_id == 7:
+                    if kp > 0:
+                        self.p = pos
+                    elif torque:
+                        self.p = 2.6 if torque > 0 else -2.6
+                return dm.FeedbackFrameInfo(
+                    motor_id, "0x1", "OK", self.p if motor_id == 7 else 0.0, 0.0, 0.0, 25, 25
+                )
+
+            def close(self):
+                pass
+
+        with (
+            patch.object(dm, "DMSingleMotorCanInterface", Plant),
+            patch.object(dm, "run_startup_checks") as checks,
+            patch.object(dm, "startup_guard"),
+            patch("can.interface.Bus", side_effect=AssertionError("No CAN access")),
+        ):
+            robot = get_yam_robot(channel="mockcan", zero_gravity_mode=False)
+            try:
+                self.assertFalse(checks.call_args.kwargs["repair"])
+                q = read_yam(robot, {})
+                self.assertEqual(len(q), 7)
+                robot.command_joint_pos(np.array([0] * 6 + [0.60]))
+                time.sleep(0.05)
+                self.assertAlmostEqual(read_yam(robot, {})[-1], 0.60, places=2)
+            finally:
+                robot.close()
+
+
+def fake_worker(side, cfg, channel, trial, stop, run, pause, ready, powered, tx, parent):
+    # Explicitly no vendor or device imports in this spawned process.
+    tx.send(dict(state="calibrating"))
+    powered.set()
+    ready.set()
+    if not run.wait(8):
+        raise RuntimeError("Both workers failed to start")
+    for _ in range(10):
+        tx.send(dict(state="running", source=side))
+        if stop.wait(0.04):
+            return
+    stop.set()
+
+
+class TestSupervisor(unittest.TestCase):
+    def test_two_process_shutdown(self):
+        import session
+
+        with tempfile.TemporaryDirectory() as td:
+            status_path = Path(td) / "test.json"
+            pairs = dict(left=DEFAULT, right=DEFAULT)
+            channels = dict(left="fakeL", right="fakeR")
+            with (
+                patch.object(session, "worker", fake_worker),
+                patch("builtins.print"),
+                patch.object(session, "disable") as off,
+                patch.object(session, "STOP", Path(td) / "STOP"),
+                patch("equipment.STATUS", status_path),
+            ):
+                session.supervise("start", pairs, channels, False, pairs)
+            report = json.loads(status_path.read_text())
+            self.assertEqual(report["state"], "stopped")
+            self.assertEqual(set(report["sides"]), {"left", "right"})
+            self.assertTrue(all(item["source"] == side for side, item in report["sides"].items()))
+            self.assertEqual([call.args[1] for call in off.call_args_list], ["fakeL", "fakeR"])
+
+    def test_disable_checks_state(self):
+        from i2rt.motor_drivers.dm_driver import DMSingleMotorCanInterface
+
+        obj = DMSingleMotorCanInterface.__new__(DMSingleMotorCanInterface)
+        obj.cmd_idoffset = 0
+        for state in (0, 1, 8):
+            obj._send_message_get_response = lambda *args: SimpleNamespace(
+                data=bytes([state << 4]) + bytes(7)
+            )
+            if state == 0:
+                obj.motor_off(7)
+            else:
+                with self.assertRaises(RuntimeError):
+                    obj.motor_off(7)
+
+
+class TestRegression(unittest.TestCase):
+    def test_aliases(self):
+        from equipment import unique_ports
+
+        self.assertEqual(unique_ports({"x-legacy": "t0", "x": "t0", "y": "t1"}), {"x": "t0", "y": "t1"})
+
+    @patch("builtins.print")
+    def test_pair_revoke_and_verify(self, _quiet):
+        import equipment
+        import session
+
+        poses = [sample(i, handle=math.radians(a)) for i, a in enumerate((0, 30, 60, 0))]
+        args = SimpleNamespace(side="left", button="off", port="ttyTest", can_serial="TEST01")
+        pair = {}
+        with tempfile.TemporaryDirectory() as t:
+            path = Path(t) / "pair.json"
+            with (
+                patch.object(equipment, "identity", return_value=("x", "can0")),
+                patch.object(equipment, "Leader"),
+                patch.object(equipment, "CONFIG", path),
+                patch.object(equipment, "stable", side_effect=poses),
+                patch("builtins.input", side_effect=["", "", "", "", "left"]),
+            ):
+                equipment.pair(args, pair)
+            self.assertEqual([round(x, 6) for x in pair["left"]["grip_deg"]], [0, 30, 60])
+            pair["left"]["verified"] = digest(pair["left"])
+            with (
+                patch.object(session, "identity", return_value=("x", "can0")),
+                patch.object(session, "STATE", Path(t)),
+                patch.object(session, "STOP", Path(t) / "stop"),
+                patch.object(session, "CONFIG", path),
+                patch.object(session, "ready_can"),
+                patch.object(session, "Leader"),
+                patch.object(session, "stable", return_value=sample(1)),
+                patch.object(session.sys.stdin, "isatty", return_value=True),
+                patch("builtins.input", return_value="ENABLE"),
+                patch.object(session, "supervise", side_effect=RuntimeError("failed trial")),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "failed trial"):
+                    session.start("trial", pair, pair)
+            self.assertNotIn("verified", json.loads(path.read_text())["left"])
+
+    def test_moved_while_missing_does_not_touch_button(self):
+        from mapping import ChangedDuringGap
+
+        actions = []
+        t = FollowerTarget(mapping(DEFAULT, True), [0] * 7)
+        now = t.t
+        t.step(sample(0), False, now)
+        t.missing(Gap([7]), now + 0.01)
+        t.step(sample(1), actions.append, now + 0.025)
+        s = sample(2)
+        s["button_raw"] = 180
+        with self.assertRaises(ChangedDuringGap):
+            t.step(s, actions.append, now + 0.042)
+        self.assertEqual(actions, [])
+
+    def test_scheduler_stall_without_serial_timeout(self):
+        from mapping import ChangedDuringGap
+
+        t = FollowerTarget(mapping(DEFAULT, True), [0] * 7)
+        now = t.t
+        t.step(sample(0), False, now)
+        with self.assertRaises(ChangedDuringGap):
+            t.step(sample(1, handle=0.35), lambda _: self.fail("button acted after stall"), now + 0.65)
+
+    def test_stationary_and_inverted_motion_fail(self):
+        from commissioning import TrialEvidence
+
+        proof = TrialEvidence(mapping(DEFAULT, True))
+        for i in range(12):
+            q = [0.05] * 6 + [0]
+            s = sample(i)
+            s["position"] = [x * y for x, y in zip(DEFAULT["signs"], q)] + [0]
+            proof.observe(s, q, q, i, False)
+        self.assertFalse(proof.tested)
+        for i in range(12, 24):
+            q = [0.12] + [0.05] * 5 + [0]
+            s = sample(i)
+            s["position"] = [x * y for x, y in zip(DEFAULT["signs"], q)] + [0]
+            proof.observe(s, q, [-0.02] + q[1:], i, False)
+        self.assertFalse(proof.tested)
+
+    def test_valid_trial_requires_park_and_grip_return(self):
+        from commissioning import TrialEvidence
+
+        matrix = mapping(DEFAULT, True)
+        proof = TrialEvidence(matrix)
+        n = 0
+
+        def exercise(q, locked=False):
+            nonlocal n
+            raw = [x * y for x, y in zip(DEFAULT["signs"], q)] + [q[6] * math.pi / 3]
+            for _ in range(4):
+                n += 1
+                proof.observe(dict(position=raw), q, q, n, locked)
+
+        rest = [0] * 7
+        exercise(rest)
+        for j in range(6):
+            q = rest.copy()
+            q[j] = 0.07
+            exercise(q)
+            exercise(rest)
+        for _ in range(2):
+            exercise(rest, True)
+            exercise(rest)
+        exercise([0] * 6 + [1])
+        self.assertFalse(confirmed(dict(state="running", **proof.export()), "latching"))
+        exercise(rest)
+        self.assertTrue(confirmed(dict(state="running", **proof.export()), "latching"))
+
+    def test_duplicate_feedback_does_not_prove_motion(self):
+        from commissioning import TrialEvidence
+
+        proof = TrialEvidence(mapping(DEFAULT, True))
+        for seq in (1, 2, 3):
+            proof.observe(sample(0), [0] * 7, [0] * 7, seq, False)
+        for i in range(6):
+            q = [0.1] + [0] * 6
+            proof.observe(sample(i + 1, -0.1), q, q, 4, False)
+        self.assertFalse(proof.tested)
+
+    def test_stale_roll_back_dead_server(self):
+        data = dict(
+            position=[0] * 7,
+            temp_mos=[20] * 7,
+            temp_rotor=[21] * 7,
+            sequence=11,
+            monotonic_ns=time.monotonic_ns(),
+        )
+        robot = SimpleNamespace(
+            _server_thread=SimpleNamespace(is_alive=lambda: True), get_telemetry=lambda: data
+        )
+        st = {}
+        read_yam(robot, st)
+        for delta, seq in ((-200_000_000, 12), (0, 10), (100_000_000, 12)):
+            data.update(sequence=seq, monotonic_ns=time.monotonic_ns() + delta)
+            with self.assertRaises(RuntimeError):
+                read_yam(robot, st)
+        robot._server_thread.is_alive = lambda: False
+        with self.assertRaises(RuntimeError):
+            read_yam(robot, st)
+
+    def test_actual_can_class_on_in_memory_bus(self):
+        import can
+        import threading
+        from i2rt.motor_drivers.dm_driver import DMSingleMotorCanInterface
+
+        name = "ET-102M-offline-only"
+        # Two python-can in-memory endpoints. No kernel CAN interfaces.
+        with can.interface.Bus(interface="virtual", channel=name, ignore_config=True) as fake:
+            interface = DMSingleMotorCanInterface(channel=name, bustype="virtual")
+            messages = []
+
+            def answer():
+                for status in (1, 1, 0):
+                    msg = fake.recv(timeout=0.4)
+                    if not msg:
+                        return
+                    messages.append(msg.arbitration_id)
+                    fake.send(
+                        can.Message(
+                            arbitration_id=msg.arbitration_id + 16,
+                            is_extended_id=False,
+                            data=[16 * status + 1, 128, 0, 128, 8, 0, 26, 27],
+                        )
+                    )
+
+            thread = threading.Thread(target=answer)
+            thread.start()
+            try:
+                info = interface.motor_on(1, "DM4340")
+                self.assertEqual(info.id, 1)
+                self.assertEqual(info.temperature_rotor, 27)
+                interface.set_control(1, "DM4340", 0, 0, 0, 0, 0)
+                interface.motor_off(1)
+            finally:
+                interface.close()
+                thread.join()
+            self.assertEqual(messages, [1, 1, 1])
+
+    def test_thermal_and_expired_batch_before_commit(self):
+        from i2rt.motor_drivers import dm_driver as d
+
+        obj = d.DMChainCanInterface.__new__(d.DMChainCanInterface)
+        obj.motor_list = [(1, "DM4340")]
+        hot = d.FeedbackFrameInfo(1, "0x1", "normal", 0.0, 0.0, 0.0, 25, 55)
+        with self.assertRaisesRegex(RuntimeError, "thermal"):
+            obj._commit_feedback([hot], time.monotonic_ns())
+        with self.assertRaisesRegex(RuntimeError, "expired"):
+            obj._commit_feedback([hot], time.monotonic_ns() - 120_000_000)
+
+    def test_gripper_fold_guard_unwinds(self):
+        from i2rt.robots.utils import detect_gripper_limits
+
+        calls = []
+
+        def read():
+            q = [0] * 7
+            if calls:
+                q[0] = 0.1
+            return dict(
+                monotonic_ns=time.monotonic_ns(), motor_states=[SimpleNamespace(pos=x) for x in q]
+            )
+
+        chain = SimpleNamespace(
+            motor_direction=[1] * 7,
+            motor_list=list(range(7)),
+            running=True,
+            get_feedback_snapshot=read,
+            set_commands=lambda torques: calls.append(torques.tolist()),
+        )
+        with (
+            patch("i2rt.motor_drivers.dm_driver.startup_guard"),
+            self.assertRaisesRegex(RuntimeError, "folded"),
+        ):
+            detect_gripper_limits(chain, 6, check_interval=0.001)
+        self.assertEqual(calls[0][:6], [0] * 6)
+        self.assertEqual(calls[-1], [0] * 7)
+
+
+def terminating_worker(side, cfg, channel, trial, stop, run, pause, ready, powered, tx, parent):
+    import os
+
+    powered.set()
+    ready.set()
+    if not run.wait(5):
+        os._exit(4)
+    if side == "left":
+        # Emulate a native extension terminating the motor worker unexpectedly.
+        os._exit(9)
+    if not stop.wait(5):
+        os._exit(3)
+
+
+class TestAbnormalStop(unittest.TestCase):
+    def test_single_worker_failure_and_terminal_closed(self):
+        import session
+
+        with tempfile.TemporaryDirectory() as td:
+            status_path = Path(td) / "state.json"
+            pairs = dict(left=DEFAULT, right=DEFAULT)
+            channels = dict(left="fakeL", right="fakeR")
+            with (
+                patch("recovery.LATCH", Path(td) / "enable_pending.json"),
+                patch.object(session, "worker", terminating_worker),
+                patch.object(session, "disable", side_effect=[OSError("disconnected"), None]) as off,
+                patch("builtins.print", side_effect=BrokenPipeError()),
+                patch.object(session, "STOP", Path(td) / "STOP"),
+                patch("equipment.STATUS", status_path),
+                self.assertRaises(RuntimeError),
+            ):
+                session.supervise("start", pairs, channels, False, pairs)
+            self.assertEqual([c.args[1] for c in off.call_args_list], ["fakeL", "fakeR"])
+            self.assertEqual(json.loads(status_path.read_text())["state"], "error")

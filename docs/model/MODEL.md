@@ -39,3 +39,8 @@ The browser loads the geometry and renderer from `arm.js`. No network requests a
 The ET-102M body, mounting plate, grip, switch enclosure and raised brand mark use the Evolution Tech HD print project. Reference geometry for placement, servo casings, forearm, finger rings and handle rest comes from the [Fashion Star 102-HD STEP assembly](https://github.com/servodevelop/Star-Arm-102/blob/77102150d6e885e4cd2ef6dbb64b65a71432344d/hardware/102-hd/step/star-arm-102-hd-assembly-export-2026-11-01.step). Parts were aligned, simplified, recolored, grouped by service area and shaded for display. The locator follows the [HD module numbering](https://github.com/servodevelop/Star-Arm-102/blob/77102150d6e885e4cd2ef6dbb64b65a71432344d/docs/specifications.zh.md) and [button placement](https://github.com/servodevelop/Star-Arm-102/blob/77102150d6e885e4cd2ef6dbb64b65a71432344d/docs/diy-assembly/README.zh.md#button-installation-wiring). The original design and artwork remain with their respective owners. The [upstream hardware notice](https://github.com/servodevelop/Star-Arm-102/blob/77102150d6e885e4cd2ef6dbb64b65a71432344d/LICENSE.md) grants no blanket reuse rights.
 
 Three.js r180 is bundled under its MIT license in [THIRD_PARTY.txt](THIRD_PARTY.txt). That license applies to the rendering library only.
+
+The YAM v1 viewer and its linear gripper geometry derive from I2RT Robotics.
+Their MIT license is embedded in yam.js. Copyright 2026 Evolution Tech.
+Our viewer code is Apache-2.0. The leader display mesh, artwork and
+trademarks are excluded from the software license.
