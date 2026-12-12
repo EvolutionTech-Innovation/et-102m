@@ -24,132 +24,88 @@
    const p=button('pins',i);p.textContent=k;pins.push(p);lines.push(vectorTag('line'));dots.push(vectorTag('circle'));
  });
  function makeScene(){
-   const T=window.YTHREE, model=window.ET_YAM, canvas=by('canvas'), host=by('scene');
-   const world=new T.Scene(), root=new T.Group(), cam=new T.OrthographicCamera(-1,1,1,-1,.01,12);
-   let renderer=null, graphics=null;
-   try{
-     graphics=canvas.getContext('webgl2',{antialias:true,alpha:true});
-     if(graphics)renderer=new T.WebGLRenderer({canvas,context:graphics,antialias:true,alpha:true});
-   }catch(e){if(graphics)throw e}
-   const nodes=[], meshes=[], axes=[];
-   const vector=a=>new T.Vector3().fromArray(a);
-   const data=(s,A)=>new A(Uint8Array.from(atob(s),ch=>ch.charCodeAt(0)).buffer);
-   const palette=[0x464f59,0x687380,0xb9c4cd,0xaebbc7,0x626f7e,0x8795a5,0x536170,0x8f9ca7,0x8f9ca7];
-   root.rotation.x=-Math.PI/2;
-   world.add(root);
-   for(const [i,b] of model.bodies.entries()){
-     const g=new T.BufferGeometry();
-     const v=Float32Array.from(data(b.v,Int16Array),x=>x*model.scale);
-     g.setAttribute('position',new T.BufferAttribute(v,3));
-     g.setIndex(new T.BufferAttribute(data(b.i,Uint16Array),1));
-     g.computeVertexNormals();g.computeBoundingBox();
-     const mat=new T.MeshPhongMaterial({color:palette[i],specular:0x222a33,shininess:42,side:T.DoubleSide});
-     const mesh=new T.Mesh(g,mat), obj=new T.Group();
-     nodes.push(obj);meshes.push(mesh);axes.push(b.joint?vector(b.joint.axis):null);
-     obj.add(mesh);(b.parent<0?root:nodes[b.parent]).add(obj);
+   const host=by('scene'),canvas=by('canvas'),ctx=canvas.getContext('2d');
+   const frames=window.ET_YAM.frames, assets=new Map();
+   let angle=0,zoom=1,drag=null,currentFrame=null;
+   function load(key){
+     if(assets.has(key))return assets.get(key);
+     const img=new Image();
+     assets.set(key,img);
+     img.onload=schedule;
+     img.src='data:image/webp;base64,'+frames[key][0];
+     return img;
    }
-   world.add(new T.HemisphereLight(0xf8fcff,0xa1a7b2,1.30));
-   for(const [x,y,z,power] of [[-2,4,3,2.05],[3,1,-2,2.2],[1,-2,2,.33]]){
-     const light=new T.DirectionalLight(0xffffff,power);light.position.set(x,y,z);world.add(light)
-   }
-   const tip=new T.Object3D();tip.position.fromArray(model.grasp);nodes[6].add(tip);
-   const labels=[...nodes.slice(1,7),tip];
-   let yaw=.48,pitch=.27,zoom=1,pointer=null;
-   function pose(q){
-     for(const [i,b] of model.bodies.entries()){
-       const obj=nodes[i],j=b.joint;
-       obj.position.fromArray(b.pos);obj.quaternion.fromArray(b.quat).normalize();
-       if(j){
-         const u=q[j.index]-j.ref;
-         if(j.type==='hinge')obj.quaternion.multiply(new T.Quaternion().setFromAxisAngle(axes[i],u));
-         else obj.position.addScaledVector(axes[i].clone().applyQuaternion(obj.quaternion),u);
-       }
-       const hit=chosen===6?i>=7:chosen>=0&&i===chosen+1;
-       meshes[i].material.emissive.setHex(hit?0x09608c:0);
+   function render(){
+     const w=host.clientWidth,h=host.clientHeight;
+     if(!w||!h)return;
+     const n=((Math.round(angle/30)%12)+12)%12;
+     const poseIndex=panel.dataset.state==='demo'?Math.round(Number(by('demo').value)/50):0;
+     const key=poseIndex+'-'+String(n).padStart(2,'0');
+     const target=load(key);
+     if(target.complete&&target.naturalWidth)currentFrame=key;
+     if(!currentFrame)return;
+     const img=load(currentFrame);
+     const ratio=Math.min(devicePixelRatio||1,2);
+     if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){
+       canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);
      }
-     world.updateMatrixWorld(true);
-   }
-   function layout(w,h){
-     const occupied=[], scales=w<450?0.8:1;
-     const prefs=[2.66,3.50,3.95,-1.06,-.63,.15,.73];
-     for(const [i,node] of labels.entries()){
-       const ndc=node.getWorldPosition(new T.Vector3()).project(cam);
-       const x=(ndc.x+1)*w*.5, y=(1-ndc.y)*h*.5;
-       const a=pins[i], line=lines[i], dot=dots[i];
+     ctx.setTransform(ratio,0,0,ratio,0,0);
+     ctx.clearRect(0,0,w,h);
+     const scale=Math.min(w/img.width,h/img.height)*zoom*1.05;
+     const iw=img.width*scale, ih=img.height*scale;
+     const left=(w-iw)/2, top=(h-ih)/2;
+     ctx.drawImage(img,left,top,iw,ih);
+     const occupied=[],spots=frames[currentFrame][1].map(([x,y])=>[left+x*iw/1000,top+y*ih/1000]);
+     for(const [i,[x,y]] of spots.entries()){
+       const a=pins[i],line=lines[i],dot=dots[i];
        const visible=x>=0&&x<=w&&y>=0&&y<=h;
-       a.hidden=!visible;dot.style.display=line.style.display=visible?'':'none';
+       a.hidden=!visible;
+       dot.style.display=line.style.display=visible?'':'none';
        if(!visible)continue;
-       const dx=(i===6?30:20)*scales,dy=13*scales;
-       let X,Y,found=false;
-       for(const len of [48,77,103,134]){
-         for(const shift of [0,.48,-.48,.95,-.95,1.5,-1.5,2.1,-2.1,Math.PI]){
-           const ang=prefs[i]+shift;
-           X=clamp(x+Math.cos(ang)*len*scales,dx+5,w-dx-5);
-           Y=clamp(y+Math.sin(ang)*len*scales,dy+6,h-dy-6);
-           if(Y<39&&X<228||Y>h-56&&X>w-155||Math.hypot(X-x,Y-y)<22)continue;
-           if(occupied.every(p=>Math.abs(X-p[0])>p[2]+dx+4||Math.abs(Y-p[1])>2*dy+4)){found=true;break}
+       const bearing=[2.66,3.50,3.95,-1.06,-.63,.15,.73][i];
+       const arrows=[0,.65,-.65,1.3,-1.3,2.1,-2.1,Math.PI];
+       const positions=[];
+       for(const size of [49,78,105,135]){
+         for(const turn of arrows){
+           const phase=bearing+turn;
+           positions.push([clamp(x+size*Math.cos(phase),29,w-29),clamp(y+size*Math.sin(phase),15,h-15)]);
          }
-         if(found)break;
        }
-       occupied.push([X,Y,dx]);a.style.left=X+'px';a.style.top=Y+'px';
+       const [X,Y]=positions.find(([u,v])=>(v>43||u>228)
+         && occupied.every(([a,b])=>Math.abs(a-u)>52||Math.abs(b-v)>29)
+         && spots.every(([a,b])=>Math.abs(a-u)>24||Math.abs(b-v)>16))||positions[0];
+       occupied.push([X,Y]);
+       a.style.left=X+'px';a.style.top=Y+'px';
        for(const [k,n] of Object.entries({x1:x,y1:y,x2:X,y2:Y}))line.setAttribute(k,n);
-       dot.setAttribute('cx',x);dot.setAttribute('cy',y);dot.setAttribute('r',chosen===i?5:3);
+       dot.setAttribute('cx',x);dot.setAttribute('cy',y);dot.setAttribute('r',chosen===i?6:3);
      }
    }
-   function render(q){
-     const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;
-     pose(q);
-     const box=new T.Box3().setFromObject(root);
-     const center=box.getCenter(new T.Vector3());
-     const dir=new T.Vector3(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch));
-     cam.position.copy(center).addScaledVector(dir,3);
-     cam.lookAt(center);cam.updateMatrixWorld(true);
-     const projected=new T.Box3();
-     for(const m of meshes){
-       const view=new T.Matrix4().multiplyMatrices(cam.matrixWorldInverse,m.matrixWorld);
-       const pt=new T.Vector3(),array=m.geometry.attributes.position;
-       for(let k=0;k<array.count;k++)projected.expandByPoint(pt.fromBufferAttribute(array,k).applyMatrix4(view));
-     }
-     const c=projected.getCenter(new T.Vector3()),size=projected.getSize(new T.Vector3());
-     const half=.5*Math.max(size.y/.79,size.x*h/(w*.78),.05)/zoom;
-     cam.top=c.y+half;cam.bottom=c.y-half;cam.left=c.x-half*w/h;cam.right=c.x+half*w/h;
-     cam.updateProjectionMatrix();
-     const ratio=Math.min(window.devicePixelRatio||1,renderer?1.8:1,1550/w);
-     const W=Math.round(w*ratio),H=Math.round(h*ratio);
-     if(renderer){
-       if(canvas.width!==W||canvas.height!==H)renderer.setSize(W,H,false);
-       renderer.render(world,cam);
-     }else{
-       if(canvas.width!==W||canvas.height!==H){canvas.width=W;canvas.height=H}
-       window.drawYamSoftware(canvas,meshes,cam);
-     }
-     const bottom=nodes[0].getWorldPosition(new T.Vector3()).project(cam);
-     host.style.setProperty('--foot-x', (bottom.x+1)*50+'%');
-     host.style.setProperty('--foot-y', (1-bottom.y)*50+'%');
-     layout(w,h);
-   }
-   const zoomBy=k=>{zoom=clamp(zoom*k,.6,2.7);schedule()};
-   by('in').onclick=()=>zoomBy(1.16);by('out').onclick=()=>zoomBy(1/1.16);
-   const reset=()=>{yaw=.48;pitch=.27;zoom=1;chosen=-1;refresh()};
+   function zoomBy(k){zoom=clamp(zoom*k,.65,2.6);schedule();}
+   function reset(){angle=0;zoom=1;chosen=-1;refresh();}
+   by('in').onclick=()=>zoomBy(1.16);
+   by('out').onclick=()=>zoomBy(1/1.16);
    by('reset').onclick=reset;
-   host.addEventListener('dblclick',e=>{if(e.target===canvas)reset()});
+   host.addEventListener('dblclick',e=>{if(e.target===canvas)reset();});
    host.addEventListener('pointerdown',e=>{
      if(e.target!==canvas||e.button!==0)return;
-     host.setPointerCapture(e.pointerId);pointer={x:e.clientX,y:e.clientY,id:e.pointerId};
+     host.setPointerCapture(e.pointerId);
+     drag={id:e.pointerId,x:e.clientX,angle};
    });
    host.addEventListener('pointermove',e=>{
-     if(pointer?.id!==e.pointerId)return;
-     yaw-=(e.clientX-pointer.x)*.009;pitch=clamp(pitch+(e.clientY-pointer.y)*.008,-1.45,1.45);
-     pointer.x=e.clientX;pointer.y=e.clientY;schedule()
+     if(drag?.id!==e.pointerId)return;
+     angle=drag.angle-(e.clientX-drag.x)*.55;
+     schedule();
    });
-   for(const key of ['lostpointercapture','pointerup','pointercancel'])host.addEventListener(key,()=>{pointer=null});
-   host.addEventListener('wheel',e=>{if(e.ctrlKey)return;e.preventDefault();zoomBy(Math.exp(clamp(-e.deltaY*.0015,-.3,.3)))},{passive:false});
+   for(const key of ['lostpointercapture','pointerup','pointercancel'])host.addEventListener(key,()=>{drag=null;});
+   host.addEventListener('wheel',e=>{
+     if(e.ctrlKey)return;
+     e.preventDefault();zoomBy(Math.exp(clamp(-e.deltaY*.0015,-.3,.3)));
+   },{passive:false});
    host.addEventListener('keydown',e=>{
-     const action={ArrowLeft:()=>yaw-=.15,ArrowRight:()=>yaw+=.15,ArrowUp:()=>pitch=clamp(pitch+.1,-1.45,1.45),
-       ArrowDown:()=>pitch=clamp(pitch-.1,-1.45,1.45),'+':()=>zoomBy(1.16),'-':()=>zoomBy(1/1.16),Home:reset}[e.key];
-     if(action){action();e.preventDefault();schedule()}
+     const action={ArrowLeft:()=>angle-=30,ArrowRight:()=>angle+=30,'+':()=>zoomBy(1.16),'-':()=>zoomBy(1/1.16),Home:reset}[e.key];
+     if(action){action();e.preventDefault();schedule();}
    });
-   return render
+   return render;
  }
  let current=null;
  function schedule(){
@@ -186,9 +142,9 @@
    by('mode').textContent=live&&parking?t('Return feedback','回位反馈'):
       live?t('Feedback snapshot','实机反馈快照'):draft?t('Example pose','示例姿态'):
       awaiting?t('Awaiting feedback','等待读数'):
-      rec?t('Last pose · paused','上次姿态 · 已暂停更新'):t('No feedback','暂无实机反馈');
-   by('legend').textContent=live?t('Measured joints and grip. Updates about every 0.65 s.','实测关节与夹爪开度，约每 0.65 秒刷新。'):
-      draft?t('Drag to rotate. The preview sends no commands.','拖动可旋转。预览不会驱动机械臂。'):
+      rec?t('Last reading · paused','上次读数 · 已暂停更新'):t('No feedback','暂无实机反馈');
+   by('legend').textContent=live?t('Measured values update about every 0.65 s. Image shows joint locations.','数值约每 0.65 秒更新，图片仅标示关节位置。'):
+      draft?t('Drag to change views. The slider shows example poses.','拖动切换视角，滑块切换示例姿态。'):
       awaiting?t('Waiting for a new measurement during return.','正在等待回位过程中的新读数。'):
       rec?t('Feedback stopped. The last pose may differ from the arm.','反馈已中断。保留的姿态可能与实机不同。'):
           t('No current reading on this side.','所选侧暂时没有有效读数。');
@@ -203,7 +159,7 @@
      pins[i].title=title;
      for(const b of [pins[i],rows[i]])b.setAttribute('aria-pressed',i===chosen);
    }
-   if(!link?.active&&mode==='stale')by('legend').textContent=t('Session ended. This pose is historical.','会话已结束。显示的是历史姿态。');
+   if(!link?.active&&mode==='stale')by('legend').textContent=t('Session ended. Readings are historical.','会话已结束，图示仅用于定位关节。');
    schedule();
  }
  function update(info, snapshot, ok, paired){

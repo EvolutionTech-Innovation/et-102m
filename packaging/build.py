@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble an RC5 release candidate. Never install, publish or enable equipment."""
+"""Assemble an RC6 release candidate. Never install, publish or enable equipment."""
 from __future__ import annotations
 
 import argparse
@@ -38,7 +38,7 @@ def portable(files):
     out = read("index.html").replace('<html lang="en">', '<html lang="en" data-portable>')
     out = out.replace('<link rel="stylesheet" href="style.css">', '<style>' + read("style.css") + '</style>')
     out = out.replace("mark.svg", "data:image/svg+xml;base64," + base64.b64encode(files["web/mark.svg"]).decode())
-    credits = html.escape(files["NOTICE"].decode() + "\n" + files["runtime/vendor/I2RT-LICENSE"].decode() + "\n" + read("model/MODEL.md") + "\n" + read("model/THIRD_PARTY.txt") +
+    credits = html.escape(files["NOTICE"].decode() + "\n" + files["ET-102M-Terms.txt"].decode() + "\n" + files["runtime/vendor/I2RT-LICENSE"].decode() + "\n" + read("model/MODEL.md") + "\n" + read("model/THIRD_PARTY.txt") +
                           "\n" + files["runtime/LICENSE"].decode())
     out = out.replace('<div id="credits"></div>', '<div id="credits"><details><summary '
                       'data-t="Model credits and terms|模型来源和许可"></summary><pre>' +
@@ -59,11 +59,11 @@ def portable(files):
 
 def site(files, out, base):
     # Feed only the web assets and software terms from the exact ZIP snapshot.
-    # The RC5 web tree already includes YAM, Three.js and its controller bindings.
+    # The RC6 viewer contains prerendered WebP images and two-dimensional hotspots.
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for name, data in files.items():
-            if name.startswith("web/") or name in ("NOTICE", "runtime/LICENSE", "runtime/vendor/I2RT-LICENSE"):
+            if name.startswith("web/") or name in ("NOTICE", "ET-102M-Terms.txt", "runtime/LICENSE", "runtime/vendor/I2RT-LICENSE"):
                 target = root / name
                 target.parent.mkdir(exist_ok=True, parents=True)
                 target.write_bytes(data)
@@ -109,7 +109,7 @@ def build(out, cache=None, fetch=False):
             checksums(downloads)
         check(digest((stage / ARCHIVE).read_bytes()) == kit_hash, "Release archive changed during build")
         checksums(stage)
-    print(f"RC5 staging complete: {out}")
+    print(f"RC6 staging complete: {out}")
 
 
 if __name__ == "__main__":

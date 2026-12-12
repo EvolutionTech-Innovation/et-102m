@@ -35,10 +35,10 @@ def customer_portal(html, base):
     """Use the public Release on Pages and keep local installers self-contained."""
     if not base.startswith(RELEASE):
         return html
-    html = html.replace('<meta name="theme-color"', '<meta name="description" content="Explore the Evolution Tech ET-102M HD leader arm in 3D, check wiring and install the open-source Ubuntu console for YAM teleoperation."><link rel="canonical" href="https://evolutiontech-innovation.github.io/et-102m/">\n<meta name="theme-color"')
-    html = html.replace('Open the .deb in Ubuntu and confirm installation.|首次使用请在 Ubuntu 打开 .deb 并确认安装。','RC5 prerelease · Open the .deb in Ubuntu.|RC5 预发布版 · 请在 Ubuntu 打开 .deb。')
-    html = html.replace('The installer detects your Ubuntu version automatically.|安装程序会自动识别 Ubuntu 版本。','RC5 prerelease · Free download, no sign-in. Supervised evaluation only. Hardware validation pending.|RC5 预发布版 · 免登录免费下载。仅供现场监督试用，实机验收待完成。')
-    return html.replace('SHA256SUMS ↓</a></p>', 'SHA256SUMS ↓</a></p>\n      <p class="sub"><a class="link" href="https://github.com/EvolutionTech-Innovation/et-102m" data-t="Source code ↗|源代码 ↗"></a> · <a class="link" href="https://github.com/EvolutionTech-Innovation/et-102m/blob/main/RELEASE.md" data-t="RC5 release notes ↗|RC5 发布说明 ↗"></a></p>')
+    html = html.replace('<meta name="theme-color"', '<meta name="description" content="Explore the Evolution Tech ET-102M HD leader arm, check wiring and install the Ubuntu console for YAM teleoperation."><link rel="canonical" href="https://evolutiontech-innovation.github.io/et-102m/">\n<meta name="theme-color"')
+    html = html.replace('Open the .deb in Ubuntu and confirm installation.|首次使用请在 Ubuntu 打开 .deb 并确认安装。','RC6 prerelease · Open the .deb in Ubuntu.|RC6 预发布版 · 请在 Ubuntu 打开 .deb。')
+    html = html.replace('The installer detects your Ubuntu version automatically.|安装程序会自动识别 Ubuntu 版本。','RC6 prerelease · Free download, no sign-in. |RC6 预发布版 · 免登录下载。')
+    return html.replace('SHA256SUMS ↓</a></p>', 'SHA256SUMS ↓</a></p>\n      <p class="sub"><a class="link" href="https://github.com/EvolutionTech-Innovation/et-102m" data-t="Source code ↗|源代码 ↗"></a> · <a class="link" href="https://github.com/EvolutionTech-Innovation/et-102m/blob/main/RELEASE.md" data-t="RC6 release notes ↗|RC6 发布说明 ↗"></a></p>')
 
 
 def replace_block(src, start, end, replacement=''):
@@ -74,7 +74,7 @@ def public_guides(js):
                  if english else '<p><a href="#download">安装 Ubuntu 版</a>，从应用菜单启动。请在本机控制台完成实机检测与遥操。本网站仅展示示例和已保存报告。</p>')
         source = replace_block(source, '<p>Extract the full kit' if english else '<p>在连接机械臂的电脑上完整解压套件',
                                '</details>', intro + '\n')
-        source = source.replace(' · RC5', '').replace('RC5 版本', '软件版本').replace('RC5,', 'app version,')
+        source = source.replace(' · RC6', '').replace('RC6 版本', '软件版本').replace('RC6,', 'app version,')
         source = source.replace(' Only then press <kbd>Ctrl+C</kbd> in the service terminal to exit.', '').replace('确认停稳后，才可在服务终端按 <kbd>Ctrl+C</kbd> 退出。','')
         source = re.sub(r'<a href="#(?:yam|teleop|diagnostics)">([^<]+)</a>', r'<b>\1</b>', source)
         guides[lang] = source
@@ -112,8 +112,8 @@ def main():
                'data-t="Ubuntu app ↗|安装应用 ↗"></a></div>')
     html = replace_block(html, '<section id="yam"', '<section id="guide"', heading + viewer + '</section>\n' + downloads)
     html = replace_block(html, '<dialog id="modal">', '<script src="model/yam.js">')
-    html = html.replace('<script src="station.js"></script>', '').replace(' &nbsp; / &nbsp; RC5','')
-    licenses = '\n\n'.join((web / name).read_text(encoding='utf-8') for name in ('../NOTICE', '../runtime/vendor/I2RT-LICENSE', 'model/MODEL.md', 'model/THIRD_PARTY.txt', '../runtime/LICENSE'))
+    html = html.replace('<script src="station.js"></script>', '').replace(' &nbsp; / &nbsp; RC6','')
+    licenses = '\n\n'.join((web / name).read_text(encoding='utf-8') for name in ('../NOTICE', '../ET-102M-Terms.txt', '../runtime/vendor/I2RT-LICENSE', 'model/MODEL.md', 'model/THIRD_PARTY.txt', '../runtime/LICENSE'))
     html = html.replace('<div id="credits"></div>', '<div id="credits"><details><summary data-t="Model credits and licenses|模型来源与许可"></summary><pre>'+escape(licenses)+'</pre></details></div>')
     html = customer_portal(html, args.download_base)
     if html.count(f'href="{args.download_base}/et102m-ubuntu-amd64.deb"') != 2:

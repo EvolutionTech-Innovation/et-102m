@@ -4,15 +4,15 @@ Copyright 2026 Evolution Tech
 Evolution Tech's software in this distribution is provided under the
 Apache License, Version 2.0 (LICENSE, or runtime/LICENSE in the standalone kit).
 This covers the public Python SDK and our original control, UI and packaging code.
-The license does not grant rights to Evolution Tech's trademarks or logo,
-the hardware designs, the display mesh, or third-party materials.
+Evolution Tech's trademarks, hardware designs, and new rendered leader
+images are separately reserved. See console/ET-102M-Terms.txt (ET-102M-Terms.txt
+in the local console kit) for the authorized uses of new proprietary imagery.
 
 References to runtime/ and web/ are relative to console/ in the source repository.
 The reduced and modified I2RT runtime and YAM geometry retain their MIT
 license. See runtime/vendor/I2RT-LICENSE and runtime/README.md.
-Three.js retains its MIT license. See web/model/THIRD_PARTY.txt.
-See web/model/MODEL.md for display geometry provenance and attribution.
-Brand artwork, renders and the leader display mesh are supplied for this
+See web/model/MODEL.md for render and geometry provenance and attribution.
+Brand artwork, renders and the leader rendered images are supplied for this
 product guide and controller. No separate CAD or manufacturing license is
 granted. The same terms apply to the assets copied to docs/ for the website.
 Python dependencies retain their own licenses. The Ubuntu package includes

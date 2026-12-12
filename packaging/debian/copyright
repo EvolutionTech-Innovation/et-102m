@@ -5,9 +5,8 @@ The application is installed under /opt/evolution-tech/et-102m/.
 Evolution Tech's original software is licensed under Apache-2.0. See
 kit/runtime/LICENSE and kit/NOTICE. The I2RT runtime subset and the YAM
 model retain their MIT terms in kit/runtime/vendor/I2RT-LICENSE. The YAM
-viewer also includes this notice in kit/web/model/yam.js. For Three.js
-and separately licensed leader geometry see kit/web/model/THIRD_PARTY.txt
-and kit/web/model/MODEL.md.
+viewer includes this notice in kit/web/model/yam.js. For the new Evolution
+Tech rendering terms see kit/ET-102M-Terms.txt and kit/web/model/MODEL.md.
 
 Third-party rights remain in effect, including modification, replacement
 and reverse engineering for debugging modifications to LGPL components.

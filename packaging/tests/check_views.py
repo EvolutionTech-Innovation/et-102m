@@ -26,7 +26,7 @@ def test(root, images, sw):
             assert p.locator('#yf-pins button:visible').count()==7,errors
             assert p.locator('#follower').get_attribute('data-state')=='demo'
             assert p.evaluate('document.body.scrollWidth <= innerWidth')
-            assert p.evaluate("!!document.querySelector('#yf-canvas').getContext('2d')")==sw
+            assert p.evaluate("!!document.querySelector('#yf-canvas').getContext('2d')")
             if not sw:
                 p.screenshot(path=str(images/f'yam-{name}.png'),full_page=True)
             p.click('#yf-pins button:nth-child(3)')
@@ -40,7 +40,7 @@ def test(root, images, sw):
             p.close()
         if sw:
             browser.close()
-            print("No WebGL, tested CPU fallback on four file views")
+            print("Rendered image previews tested with WebGL disabled")
             return
         subprocess.run(['dpkg-deb','-x',str(root/'Ubuntu/downloads/et102m-ubuntu-amd64.deb'),tmp],check=True)
         kit=Path(tmp)/'opt/evolution-tech/et-102m/kit'
@@ -98,7 +98,7 @@ def test(root, images, sw):
             assert not errors,errors
             p.close();server.shutdown()
         browser.close()
-        print('Verified WebGL, EN/ZH, offline page, public site, desktop and mobile. Mock telemetry, both arms, 6 stale states and recovery, no POST.')
+        print('Verified image previews, EN/ZH, offline page, public site, desktop and mobile. Mock telemetry, both arms, 6 stale states and recovery, no POST.')
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()

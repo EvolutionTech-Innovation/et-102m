@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble the ET-102M RC5 customer kit from a single checked source snapshot."""
+"""Assemble the ET-102M RC6 customer kit from a single checked source snapshot."""
 from __future__ import annotations
 
 import argparse
@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 SOURCE = HERE / "console"
 BUSINESS = HERE
 CARD = SOURCE / "ET-102M_Cable_Guide.pdf"
-VERSION = "1.0.0-rc5"
+VERSION = "1.0.0-rc6"
 ARCHIVE = f"EvolutionTech_ET-102M_YAM_v{VERSION}.zip"
 OFFLINE = "ET-102M_3D_Offline.html"
 STAMP = (2026, 12, 13, 0, 0, 0)
@@ -25,7 +25,7 @@ STAMP = (2026, 12, 13, 0, 0, 0)
 # Never discover customer files by recursively globbing a working tree. The
 # offline tests below run on first launch and are part of the shipped kit.
 CORE = {
-    "NOTICE", "README.md", "support.py", "support.sh", "wizard.py",
+    "NOTICE", "ET-102M-Terms.txt", "README.md", "support.py", "support.sh", "wizard.py",
     "tests/test_operator.py", "tests/test_support.py", "tests/test_wizard.py",
     "tests/test_workstation.py", "web/app.js", "web/station.js", "web/guides.js",
     "web/guide.html", "web/index.html", "web/mark.svg", "web/style.css",
@@ -84,11 +84,11 @@ def manifest(files):
 
 def validate(files):
     missing, extra = (REQUIRED | {"SHA256SUMS"}) - files.keys(), files.keys() - ALLOWED
-    check(not missing and not extra, f"Check RC5 payload. Missing {sorted(missing)}, unexpected {sorted(extra)}")
+    check(not missing and not extra, f"Check RC6 payload. Missing {sorted(missing)}, unexpected {sorted(extra)}")
     if OPTIONAL.intersection(files) or re.search(
             rb"^\s*(?:from motion import|import motion)\b", files["runtime/session.py"], re.M):
         check(OPTIONAL.issubset(files), "Keep the motion module and its offline tests together")
-    check(files["SHA256SUMS"] == manifest(files), "Invalid RC5 content manifest")
+    check(files["SHA256SUMS"] == manifest(files), "Invalid RC6 content manifest")
     for name, data in files.items():
         check(not LEAK.search(data), f"Check private material in {name}")
         if name.endswith(".py"):
@@ -120,7 +120,7 @@ def unpack_kit(raw):
         for info in z.infolist():
             name = info.filename.removeprefix("ET-102M/")
             check(info.filename == "ET-102M/" + name and name in ALLOWED and name not in files,
-                  "Invalid or duplicate RC5 ZIP entry")
+                  "Invalid or duplicate RC6 ZIP entry")
             check(stat.S_ISREG(info.external_attr >> 16), f"Not a regular file: {name}")
             files[name] = z.read(info)
     validate(files)
@@ -160,7 +160,7 @@ def pack(stage, files):
     raw = stream.getvalue()
     check(unpack_kit(raw) == files, "Failed round-trip verification")
     (stage / ARCHIVE).write_bytes(raw)
-    print(f"RC5 kit: {len(files)-1} files plus manifest, {len(raw)} ZIP bytes", flush=True)
+    print(f"RC6 kit: {len(files)-1} files plus manifest, {len(raw)} ZIP bytes", flush=True)
     return digest(raw)
 
 

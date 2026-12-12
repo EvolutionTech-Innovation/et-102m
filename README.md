@@ -2,9 +2,9 @@
 
 A 6+1 DoF leader arm for single- and dual-arm teleoperation. Read the leader from Python, explore wiring faults in the browser, or run the local YAM console on Ubuntu.
 
-[**3D product guide**](https://evolutiontech-innovation.github.io/et-102m/) · [Ubuntu download](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc5-ubuntu1/et102m-ubuntu-amd64.deb) · [Release notes](RELEASE.md) · [中文](#中文)
+[**3D product guide**](https://evolutiontech-innovation.github.io/et-102m/) · [Ubuntu download](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc6-ubuntu1/et102m-ubuntu-amd64.deb) · [Release notes](RELEASE.md) · [中文](#中文)
 
-> **RC5 is a prerelease for supervised evaluation.** Offline tests and simulation cannot establish hardware readiness. Field commissioning is still required. The public demo uses example data and cannot move a robot.
+> **RC6 is a prerelease for supervised evaluation.** Offline tests and simulation cannot establish hardware readiness. Field commissioning is still required. The public demo uses example data and cannot move a robot.
 
 ![The local YAM console with a simulated controller](docs/media/console.png)
 
@@ -23,13 +23,13 @@ A 6+1 DoF leader arm for single- and dual-arm teleoperation. Read the leader fro
 
 Use native Ubuntu Desktop 22.04 or 24.04 on Intel or AMD x86-64. Both use the same package. Each standard YAM v1 needs a linear DM4310 gripper and its own USB-CAN adapter with a unique serial number. YAM Pro, Ultra and other gripper types are outside this release.
 
-Download [et102m-ubuntu-amd64.deb](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc5-ubuntu1/et102m-ubuntu-amd64.deb) and [SHA256SUMS](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc5-ubuntu1/SHA256SUMS) into one folder. Open a terminal there and run the following. Internet access is needed for system dependencies.
+Download [et102m-ubuntu-amd64.deb](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc6-ubuntu1/et102m-ubuntu-amd64.deb) and [SHA256SUMS](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc6-ubuntu1/SHA256SUMS) into one folder. Open a terminal there and run the following. Internet access is needed for system dependencies.
 
 ```bash
 sha256sum -c SHA256SUMS && sudo apt install ./et102m-ubuntu-amd64.deb
 ```
 
-RC5 has an integrity checksum and no publisher signature. Open **ET-102M** from Applications. The console runs on the same computer. No GitHub account, activation code or recurring online check is required.
+RC6 has an integrity checksum and no publisher signature. Open **ET-102M** from Applications. The console runs on the same computer. No GitHub account, activation code or recurring online check is required.
 
 ## First session
 
@@ -39,10 +39,10 @@ RC5 has an integrity checksum and no publisher signature. Open **ET-102M** from 
 
 ## Licensing
 
-The original Evolution Tech software in this repository is released under [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for third-party terms, display mesh, artwork and brand exclusions. The [YAM subset](console/runtime/vendor/I2RT-LICENSE) and [Three.js](console/web/model/THIRD_PARTY.txt) retain their MIT licenses. [Display model credits](console/web/model/MODEL.md).
+The original Evolution Tech software in this repository is released under [Apache-2.0](LICENSE). See [NOTICE](NOTICE) and [official edition terms](console/ET-102M-Terms.txt) for the new illustrations. The [YAM subset](console/runtime/vendor/I2RT-LICENSE) retains its MIT license. [Illustration credits](console/web/model/MODEL.md).
 
 ## 中文
 
-ET-102M HD 主臂提供[只读 Python SDK](sdk/)、[本机遥操程序](console/)和[三维故障演示](https://evolutiontech-innovation.github.io/et-102m/#diagnostics)。支持单臂、双臂，适配标准 I2RT YAM v1 和直线 DM4310 夹爪。Ubuntu 22.04 / 24.04 桌面版（x86-64）共用一个[安装包](https://evolutiontech-innovation.github.io/et-102m/#download)。免登录、免激活，首次安装需要联网补齐系统依赖。
+ET-102M HD 主臂提供[只读 Python SDK](sdk/)、[本机遥操程序](console/)和[三维故障演示](https://evolutiontech-innovation.github.io/et-102m/#diagnostics)。支持单臂、双臂，适配标准 I2RT YAM v1 和直线 DM4310 夹爪。Ubuntu 22.04 / 24.04 桌面版（x86-64）共用一个[安装包](https://evolutiontech-innovation.github.io/et-102m/#download)。免登录、免激活，首次安装需要联网补齐系统依赖。新版自有素材可非商用试用，购买正版硬件的客户可配合其设备商用。详见安装包内的授权说明。
 
-**RC5 是预发布版。** 请由受训人员在现场完成逐侧配对和试动。试动会驱动实机，夹爪会全程开合。关闭网页不会停机，结束操作请在控制台停机并现场确认。自研软件按 Apache-2.0 开源，商标、图形与主臂展示模型单独保留权利，第三方组件沿用各自许可。
+**RC6 是预发布版。** 请由受训人员在现场完成逐侧配对和试动。试动会驱动实机，夹爪会全程开合。关闭网页不会停机，结束操作请在控制台停机并现场确认。自研软件按 Apache-2.0 开源，商标、图形与主臂展示模型单独保留权利，第三方组件沿用各自许可。
