@@ -8,7 +8,7 @@ RC6 includes a dedicated **Teleoperation** view to the local ET-102M console. Us
 
 ## RC6 visual preview and official edition
 
-- The original leader and YAM browser meshes are replaced with prerendered images and screen hotspots. The YAM numeric feedback continues to display actual readings on the local console. The illustrations show reference poses.
+- The product website uses the interactive WebGL leader and YAM models. The RC6 local console and downloadable offline demo use prerendered illustrations. Actual measurements appear in the local console as numbers.
 - The download is available without an account. New Evolution Tech preview imagery is licensed for noncommercial evaluation and for commercial use with purchased genuine ET-102M equipment. Earlier Apache-2.0 rights and upstream licenses continue to apply. See the included ET-102M-Terms.txt.
 - The package continues to include MIT-licensed I2RT YAM runtime and simulation assets.
 
@@ -39,6 +39,6 @@ The package SHA-256 is published in the release assets. RC6 has no publisher sig
 
 ## 中文
 
-RC6 改用多视角预渲染图片，保留关节和线缆定位。新版自有主臂素材可非商用试用，购买正版硬件的客户可搭配所购设备商用。原软件开源许可继续有效。本机控制台包含「日常遥操」，支持中断后对齐恢复、回位并停机和直接停止。Ubuntu 22.04 / 24.04 桌面版（x86-64）共用同一安装包。离线测试、模拟控制和依赖解析已通过，实际桌面安装、升级和实机验收仍待完成。
+官网用网格实时渲染。RC6 安装包和离线演示继续用多角度预渲染图，保留关节和线缆定位。新版自有主臂素材可非商用试用，购买正版硬件的客户可搭配所购设备商用。原软件开源许可继续有效。本机控制台包含「日常遥操」，支持中断后对齐恢复、回位并停机和直接停止。Ubuntu 22.04 / 24.04 桌面版（x86-64）共用同一安装包。离线测试、模拟控制和依赖解析已通过，实际桌面安装、升级和实机验收仍待完成。
 
 请先逐侧完成「配对与试动」。系统授权与电机使能分开进行。每次使能均需受训人员在现场确认并手动输入 `ENABLE`，夹爪会全程开合。回位无自动避障。关闭网页不会停机，请现场核实停机结果。软件按钮不能替代实体急停。

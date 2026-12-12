@@ -9,7 +9,7 @@ python3 -B packaging/build.py --cache "$HOME/.cache/et102m-build" --fetch --out 
 (cd "$out/Ubuntu/downloads" && sha256sum -c SHA256SUMS)
 ```
 
-Omit `--fetch` for a populated cache. Omit both cache options to build just the web views and console ZIP. The site in `docs/` uses GitHub Releases. The generated `Ubuntu/` directory expects a local `downloads/` subdirectory. Keep the website screenshot in `docs/media/` when updating the site.
+Omit `--fetch` for a populated cache. Omit both cache options to build just the web views and console ZIP. The site in `docs/` uses GitHub Releases and its own WebGL viewer in `docs/model/`. Offline deliverables and the Ubuntu console use the rendered images in `console/web/model/`. The generated `Ubuntu/` directory expects a local `downloads/` subdirectory. Keep the website screenshot in `docs/media/` when updating the site.
 
 ## Checks
 

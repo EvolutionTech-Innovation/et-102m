@@ -14,6 +14,7 @@ license. See runtime/vendor/I2RT-LICENSE and runtime/README.md.
 See web/model/MODEL.md for render and geometry provenance and attribution.
 Brand artwork, renders and the leader rendered images are supplied for this
 product guide and controller. No separate CAD or manufacturing license is
-granted. The same terms apply to the assets copied to docs/ for the website.
+granted. The website uses separate geometry and rendering assets. See docs/model/MODEL.md
+and docs/model/THIRD_PARTY.txt for their terms, including the Three.js MIT notice.
 Python dependencies retain their own licenses. The Ubuntu package includes
 additional notices under /usr/share/doc/et102m/.

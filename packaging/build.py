@@ -57,9 +57,14 @@ def portable(files):
     return out
 
 
-def site(files, out, base):
-    # Feed only the web assets and software terms from the exact ZIP snapshot.
-    # The RC6 viewer contains prerendered WebP images and two-dimensional hotspots.
+def site(files, out, base, model_directory=None):
+    # The product website can have its own models. The local console and
+    # offline package still use the files from the ZIP snapshot.
+    model_names = sorted(name for name in PUBLIC_FILES if name.startswith("model/"))
+    if model_directory is not None:
+        files = dict(files)
+        for name in model_names:
+            files["web/" + name] = (model_directory / Path(name).name).read_bytes()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for name, data in files.items():
@@ -70,6 +75,18 @@ def site(files, out, base):
         subprocess.run([sys.executable, "-B", str(HERE / "site/build_site.py"),
                         "--web", str(root / "web"), "--out", str(out),
                         "--download-base", base], check=True)
+
+    script_suffix = ""
+    if model_directory is not None:
+        # Cache the selected assets as a group. In particular the YAM viewer
+        # must load the same generation of both the renderer and its model.
+        script_suffix = "?v=" + digest(b"".join(files["web/" + name] for name in model_names))[:12]
+        index = out / "index.html"
+        html_text = index.read_text(encoding="utf-8")
+        for name in model_names:
+            if name.endswith(".js"):
+                html_text = html_text.replace(f'src="{name}"', f'src="{name}{script_suffix}"')
+        index.write_text(html_text, encoding="utf-8")
 
     seen = set()
     for path in out.rglob("*"):
@@ -85,8 +102,8 @@ def site(files, out, base):
         seen.add(name)
     check(seen == PUBLIC_FILES, f"Missing public assets: {sorted(PUBLIC_FILES - seen)}")
     page = (out / "index.html").read_text()
-    check(page.count('id="follower"') == 1 and page.count('src="model/yam.js"') == 1 and
-          page.count('src="model/follower.js"') == 1, "Check public YAM viewer")
+    check(page.count('id="follower"') == 1 and page.count(f'src="model/yam.js{script_suffix}"') == 1 and
+          page.count(f'src="model/follower.js{script_suffix}"') == 1, "Check public YAM viewer")
     check(f'href="{base}/{PACKAGE}"' in page and "et102m://open" in page,
           "Check public installation and local-console links")
 
@@ -98,7 +115,7 @@ def build(out, cache=None, fetch=False):
         kit_hash = pack(stage, files)
         (stage / OFFLINE).write_text(portable(files), encoding="utf-8")
         site(files, stage / "Ubuntu", "./downloads")
-        site(files, stage / "docs", RELEASE)
+        site(files, stage / "docs", RELEASE, model_directory=HERE.parent / "docs" / "model")
         if cache is not None:
             downloads = stage / "Ubuntu/downloads"
             subprocess.run([sys.executable, "-B", str(HERE / "debian/build_deb.py"),
