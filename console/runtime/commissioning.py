@@ -2,6 +2,8 @@
 
 import math
 
+from mapping import folded_ok
+
 
 class TrialEvidence:
     def __init__(self, matrix):
@@ -33,8 +35,8 @@ class TrialEvidence:
             at_reference
             and not locked
             and closed
-            and max(map(abs, measured[:6])) <= math.radians(3)
-            and max(map(abs, q[:6])) <= math.radians(3)
+            and folded_ok(measured[:6], self.matrix.follower_reference)
+            and folded_ok(q[:6], self.matrix.follower_reference)
             and max(abs(a - b) for a, b in zip(q[:6], measured[:6])) < math.radians(1.5)
         )
         self.park_count = self.park_count + 1 if parked else 0

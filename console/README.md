@@ -1,6 +1,6 @@
 # Evolution Tech ET-102M
 
-**6+1 DoF HD leader arm · Local YAM control · 1.0.0-rc8**
+**6+1 DoF HD leader arm · Local YAM control · 1.0.0-rc9**
 
 The teleoperation software is Apache-2.0. See ET-102M-Terms.txt for the official edition terms and NOTICE for third-party notices and asset terms. Ubuntu desktop users can open ET-102M from Applications and skip the ZIP installation below. Each physical pair needs a witnessed trial. Simulation alone cannot validate the wiring, directions, gripper travel or shutdown of your unit.
 

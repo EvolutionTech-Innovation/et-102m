@@ -110,7 +110,7 @@ def ready_can(channel):
 
 def digest(c):
     content = {
-        "contract": "ET-102M.v2",
+        "contract": "ET-102M.v3" if "follower_reference_deg" in c else "ET-102M.v2",
         "profile": {key: value for key, value in c.items() if key != "verified"},
     }
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()

@@ -191,11 +191,31 @@ class ShortInputGap:
         return self.complete_samples >= self.REQUIRED_SAMPLES
 
 
+# Software coordinate origins only. Never change encoder zeros or model limits.
+FOLD_CAP_DEG = 8.0
+PAIR_TOLERANCE_DEG = 3.0
+
+
+def follower_reference(cfg):
+    ref = vector(cfg.get("follower_reference_deg", [0] * 6), 6)
+    if max(map(abs, ref)) > FOLD_CAP_DEG:
+        raise ValueError("YAM reference outside the folded commissioning range. Repeat pairing.")
+    return ref
+
+
+def folded_ok(actual_rad, reference_rad):
+    return all(abs(a) <= math.radians(FOLD_CAP_DEG)
+               and abs(a - b) <= math.radians(PAIR_TOLERANCE_DEG)
+               for a, b in zip(vector(actual_rad, 6), vector(reference_rad, 6)))
+
+
 def build_mapping(config, limits, trial):
     # Limit the commissioning trial in YAM coordinates. Production uses XML ranges.
-    travel = math.radians(8)
+    travel = math.radians(FOLD_CAP_DEG)
+    follower = list(map(math.radians, follower_reference(config)))
     if trial:
-        limits = [[max(lo, -travel), min(hi, travel)] for lo, hi in limits]
+        limits = [[max(lo, -travel, q - travel), min(hi, travel, q + travel)]
+                  for (lo, hi), q in zip(limits, follower)]
     closed, comfort, opened = vector(config["grip_deg"], 3)
     if not 10 <= abs(opened - closed) <= 150 or not 0.1 < (comfort - closed) / (opened - closed) < 0.95:
         raise ValueError("Handle calibration is incomplete. Repeat pairing.")
@@ -207,7 +227,7 @@ def build_mapping(config, limits, trial):
         joint_direction=config["signs"],
         scale=[1] * 6,
         leader_reference_rad=list(map(math.radians, ref)),
-        follower_reference_rad=[0] * 6,
+        follower_reference_rad=follower,
         software_limits_rad=limits,
         velocity_limits_rad_s=[0.25 if trial else 1.0] * 6,
         gripper_closed_raw_rad=math.radians(closed),
@@ -225,13 +245,10 @@ def build_mapping(config, limits, trial):
     return JointMapping(dict(data, verified_on_hardware=config.get("accepted", False)))
 
 
-PAIR_TOLERANCE_DEG = 3.0
-
-
-def pose_rows(reference, angles):
+def pose_rows(reference, angles, tolerance=PAIR_TOLERANCE_DEG):
     actual = vector(angles)
     return [
-        dict(actual=a, target=b, delta=a - b, outside=abs(a - b) > PAIR_TOLERANCE_DEG)
+        dict(actual=a, target=b, delta=a - b, outside=abs(a - b) > tolerance)
         for a, b in zip(actual, vector(reference, 6))
     ]
 
@@ -257,8 +274,8 @@ class FollowerTarget:
     def __init__(self, mapping, seed):
         self.mapping = mapping
         self.q = mapping.hold_position(seed)
-        if max(map(abs, seed[:6])) > math.radians(3):
-            raise ValueError("Place the follower in its official folded zero pose.")
+        if not folded_ok(seed[:6], mapping.follower_reference):
+            raise ValueError("Return the follower to its calibrated folded pose.")
         if not -0.03 <= seed[6] <= 1.03:
             raise ValueError("Follower gripper outside the detected endpoints")
         self.last = None

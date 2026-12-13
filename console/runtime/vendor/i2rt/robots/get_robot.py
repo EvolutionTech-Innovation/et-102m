@@ -154,6 +154,7 @@ def get_yam_robot(
     set_realtime_and_pin_callback: Optional[Callable[[int], None]] = None,
     enable_auto_recovery: bool = False,
     use_coulomb_friction: bool = False,
+    folded_reference_rad: Optional[np.ndarray] = None,
 ) -> "Robot":
     """Create a YAM-family robot (real or sim).
 
@@ -177,6 +178,10 @@ def get_yam_robot(
             config) during gravity compensation. Defaults to False. Only affects real hardware; ignored
             in sim mode (SimRobot has no friction feedforward).
     """
+    from mapping import FOLD_CAP_DEG, PAIR_TOLERANCE_DEG, folded_ok, vector
+    reference = vector([0] * 6 if folded_reference_rad is None else folded_reference_rad, 6)
+    if max(map(abs, reference)) > np.deg2rad(FOLD_CAP_DEG):
+        raise ValueError("Invalid folded YAM reference")
     # --- Gripper-only path (no arm) -------------------------------------------
     if arm_type == ArmType.NO_ARM:
         return _get_gripper_only_robot(
@@ -288,11 +293,23 @@ def get_yam_robot(
     logging.info(f"adjusted motor_offsets: {motor_chain.motor_offset.tolist()}")
 
     # ET-102M: reject an unparked arm before autonomous gripper travel.
-    folded = np.array([s.pos for s in motor_chain.read_states()[:6]])
+    motor_chain.folded_reference_rad = reference
+    motor_states = motor_chain.read_states()
+    folded = [s.pos for s in motor_states[:6]]
     temps = [t for s in motor_states for t in (s.temp_mos, s.temp_rotor)]
-    if (len(motor_states) != 7 or not np.isfinite(folded).all() or
-            np.max(np.abs(folded)) > np.deg2rad(3) or max(temps) >= 50):
-        raise RuntimeError("YAM must be cool and folded within 3 degrees before gripper travel.")
+    if len(motor_states) != 7 or not np.isfinite(temps).all() or not np.isfinite(folded).all():
+        raise RuntimeError("YAM feedback incomplete before gripper travel.")
+    peak = max(temps)
+    motor = temps.index(peak) // 2 + 1
+    if peak >= 50:
+        raise RuntimeError(f"YAM temperature / 电机温度 ID {motor} {peak:.0f}°C. Allow cooling before retry.")
+    if not folded_ok(folded, reference):
+        detail = ", ".join(
+            f"J{i} {np.rad2deg(a):+.2f}° (Δ{np.rad2deg(a-b):+.2f}°)"
+            for i, (a, b) in enumerate(zip(folded, reference), 1)
+            if abs(a-b) > np.deg2rad(PAIR_TOLERANCE_DEG) or abs(a) > np.deg2rad(FOLD_CAP_DEG)
+        )
+        raise RuntimeError(f"YAM folded pose / 回折姿态 {detail}. Peak ID {motor} {peak:.0f}°C.")
     # Start the control thread with corrected offsets.
     motor_chain.start_thread()
     logging.info(f"YAM initial motor_states: {motor_chain.read_states()}")

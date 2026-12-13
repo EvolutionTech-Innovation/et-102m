@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import math
 import multiprocessing as mp
 import os
 import signal
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 
 from equipment import (
     CONFIG,
+    LIMITS,
     ROOT,
     STATE,
     STOP,
@@ -28,6 +30,7 @@ from equipment import (
     stable,
 )
 from leader import Gap, Leader, level, status
+from mapping import FOLD_CAP_DEG, PAIR_TOLERANCE_DEG, follower_reference
 from mapping import ChangedDuringGap, FollowerTarget, ResumeCheck, pose_rows, vector
 from motion import ActionToken, ParkTrajectory
 from commissioning import TrialEvidence, confirmed
@@ -163,7 +166,8 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
         aligned(cfg, stable(leader))
         st.update(state="calibrating", tested=[], lock_cycles=0, parked=False)
         pipe.send(st)
-        robot = get_yam_robot(channel=channel, zero_gravity_mode=False, enable_auto_recovery=False)
+        robot = get_yam_robot(channel=channel, zero_gravity_mode=False, enable_auto_recovery=False,
+                              folded_reference_rad=matrix.follower_reference)
         seed = read_yam(robot, st)
         control = FollowerTarget(matrix, seed)
         aligned(cfg, stable(leader))
@@ -362,7 +366,40 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
         os._exit(code)
 
 
-def align_trial(cfg, leader, channel):
+def inspect_fold(cfg, channel, *, learn=False):
+    """Sample disabled motors only. Never learn on a daily start or on resume."""
+    learning = learn and "follower_reference_deg" not in cfg
+    target = follower_reference(cfg)
+    history = []
+    for _ in range(3):
+        if STOP.exists():
+            raise RuntimeError("Cancelled")
+        angles, temps = disabled_yam_snapshot(channel)
+        if len(temps) != 7 or any(type(t) is not int or not 0 <= t <= 255 for t in temps):
+            raise RuntimeError("Invalid YAM thermal feedback")
+        rows = pose_rows(target, angles, FOLD_CAP_DEG if learning else PAIR_TOLERANCE_DEG)
+        for row, (lo, hi) in zip(rows, LIMITS):
+            # Allow only sensor noise near the J2/J3 lower stops; never command past XML bounds.
+            a = row["actual"]
+            if (abs(a) > FOLD_CAP_DEG or not
+                    lo - ParkTrajectory.POSITION_TOL <= math.radians(a) <= hi + ParkTrajectory.POSITION_TOL):
+                row["outside"] = True
+        if max(temps) >= 50:
+            log(f"YAM temperature / 电机温度 ID {temps.index(max(temps)) + 1} {max(temps)}°C.", flush=True)
+        if max(temps) >= 50 or any(row["outside"] for row in rows):
+            return None, rows, max(temps)
+        history.append([row["actual"] for row in rows])
+        if len(history) < 3:
+            time.sleep(0.06)
+    reference = []
+    for i, (values, (lo, hi)) in enumerate(zip(zip(*history), LIMITS)):
+        if max(values) - min(values) > 0.3:
+            raise UnsteadyCapture(f"Support YAM J{i + 1} and hold still.")
+        reference.append(min(math.degrees(hi), max(math.degrees(lo), sorted(values)[1])))
+    return reference if learning else target, rows, max(temps)
+
+
+def align_start(cfg, leader, channel, *, trial):
     """Verify both starting poses before offering attended enable."""
     deadline = time.monotonic() + 45
     last_error = None
@@ -385,30 +422,45 @@ def align_trial(cfg, leader, channel):
                 last_error = exc
                 rows = pose_rows(cfg["reference_deg"], sample["angles_deg"])
                 grip = abs(sample["angles_deg"][6] - cfg["grip_deg"][0]) > 2
-                print("ET_ALIGN " + json.dumps(dict(rows=rows, close=grip)), flush=True)
+                print("ET_ALIGN " + json.dumps(dict(rows=rows, close=grip, side=cfg.get("side"))), flush=True)
             else:
                 try:
-                    angles, temps = disabled_yam_snapshot(channel)
+                    ref, rows, peak = inspect_fold(cfg, channel, learn=trial)
+                except UnsteadyCapture as exc:
+                    last_error = exc
+                    print("ET_ALIGN_WAIT follower_steady", flush=True)
                 except YAMFeedbackUnavailable as exc:
                     last_error = exc
                     print("ET_ALIGN_WAIT follower_feedback", flush=True)
                 else:
-                    rows = pose_rows([0] * 6, angles)
-                    hot = max(temps) >= 50
-                    if not hot and not any(row["outside"] for row in rows):
-                        return
+                    if ref is not None:
+                        if trial:
+                            mapping(dict(cfg, follower_reference_deg=ref), True)
+                            log("YAM folded reference (degrees)", [round(x, 2) for x in ref], flush=True)
+                        return ref
                     axes = ", ".join(f"J{i + 1} {r['actual']:+.2f}°"
                                      for i, r in enumerate(rows) if r["outside"])
-                    last_error = f"YAM joint deviation: {axes or 'within 3°'}. Peak temperature: {max(temps)}°C."
+                    last_error = f"YAM joint deviation: {axes or 'none'}. Peak temperature: {peak}°C."
                     print("ET_ALIGN " + json.dumps(dict(rows=rows, close=False, follower=True,
-                                                        peak_temp=max(temps))), flush=True)
+                                                        side=cfg.get("side"), learning=trial and "follower_reference_deg" not in cfg,
+                                                        peak_temp=peak)), flush=True)
         time.sleep(0.35)
-    raise RuntimeError(f"Trial alignment timed out. {last_error}")
+    raise RuntimeError(f"Start alignment timed out. {last_error}")
 
 
-def start(mode, selected, config, *, expected_channels=None):
+def require_fold(cfg, channel):
+    ref, rows, peak = inspect_fold(cfg, channel)
+    if ref is None:
+        axes = ", ".join(f"J{i + 1} {r['delta']:+.2f}°" for i, r in enumerate(rows) if r["outside"])
+        raise RuntimeError(f"Check folded YAM alignment ({axes or 'aligned'}) and temperature ({peak}°C).")
+
+
+def start(mode, selected, config, *, expected_channels=None, recalibrate=False):
+    if recalibrate and (mode != "trial" or len(selected) != 1):
+        raise ValueError("Recalibration requires a single attended trial")
     trial = mode == "trial"
     channels = {}
+    pending = {}
     ttys = set()
     STOP.unlink(missing_ok=True)
     with contextlib.ExitStack() as stack:
@@ -427,10 +479,12 @@ def start(mode, selected, config, *, expected_channels=None):
             stack.enter_context(lock(STATE / f"yam-{ch}.lock"))
             ready_can(ch)
             with contextlib.closing(Leader(cfg["port"], cfg["button"])) as leader:
-                if trial and os.environ.get("ET_SESSION_ID"):
-                    align_trial(cfg, leader, ch)
-                else:
-                    aligned(cfg, stable(leader))
+                preview = dict(cfg)
+                if recalibrate:
+                    preview.pop("follower_reference_deg", None)
+                ref = align_start(preview, leader, ch, trial=trial)
+                if trial:
+                    pending[side] = ref
             log(side, cfg["port"], ch, cfg["can_serial"], cfg["button"])
         log("PHYSICAL START. Standard YAM, linear 4310 gripper only. Grippers WILL cycle.")
         log(
@@ -445,10 +499,19 @@ def start(mode, selected, config, *, expected_channels=None):
             raise RuntimeError("Missing YAM shutdown driver")
         if not sys.stdin.isatty() or input("Type ENABLE to confirm. ") != "ENABLE" or STOP.exists():
             raise RuntimeError("Cancelled")
+        # ENABLE can be delayed. Reject movement or a device swap since preview.
+        for side, cfg in selected.items():
+            if identity(cfg)[1] != channels[side]:
+                raise RuntimeError("CAN identity changed after preflight")
+            check = dict(cfg, follower_reference_deg=pending[side]) if trial else cfg
+            require_fold(check, channels[side])
         if trial:
             for cfg in selected.values():
                 cfg.pop("verified", None)
             save(CONFIG, config)
+            # The candidate lives only in the running trial. Commit it with PASS.
+            selected = {side: dict(cfg, follower_reference_deg=pending[side])
+                        for side, cfg in selected.items()}
         supervise(mode, selected, channels, trial, config)
 
 
@@ -706,7 +769,8 @@ def supervise(mode, selected, channels, trial, config):
             input("All joints, signs, grip, hold, left/right and shutdown verified? Type PASS. ")
             == "PASS"
         ):
-            for cfg in selected.values():
+            for side, cfg in selected.items():
                 cfg["verified"] = digest(cfg)
+                config[side] = cfg
             save(CONFIG, config)
             log("Pairing verified for", *selected.keys())

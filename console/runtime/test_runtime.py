@@ -149,6 +149,18 @@ class TestControl(unittest.TestCase):
             q[j] *= 10
             self.assertAlmostEqual(m.map_position(q)[j], math.radians(8))
 
+    def test_saturated_joint_returns_without_stopping_other_axes(self):
+        for i in range(1, 71):
+            reading = sample(i, -math.radians(8.4))
+            reading["position"][4] = 0.06
+            q = self.target.step(reading, False, self.t + i * 0.01)
+        self.assertEqual(self.target.limited, [0])
+        self.assertAlmostEqual(q[0], math.radians(8))
+        self.assertAlmostEqual(q[4], 0.06)
+        q = self.target.step(sample(71, -math.radians(7.5)), False, self.t + 0.71)
+        self.assertLess(q[0], math.radians(8))
+        self.assertFalse(self.target.limited)
+
     def test_hold_and_unlock(self):
         q = self.target.step(sample(1, -0.03), False, self.t + 0.01)
         self.assertEqual(q, self.target.step(sample(2, -0.05), True, self.t + 0.02))
@@ -267,6 +279,8 @@ class TestI2rt(unittest.TestCase):
         from i2rt.motor_drivers import dm_driver as dm
         from i2rt.robots.get_robot import get_yam_robot
 
+        home = list(map(math.radians, [-1.02, 0.08, 0.14, -4.43, 2.24, 0.69]))
+
         class Plant:
             def __init__(self, **kwargs):
                 self.p = 0.0
@@ -284,7 +298,7 @@ class TestI2rt(unittest.TestCase):
                     elif torque:
                         self.p = 2.6 if torque > 0 else -2.6
                 return dm.FeedbackFrameInfo(
-                    motor_id, "0x1", "OK", self.p if motor_id == 7 else 0.0, 0.0, 0.0, 25, 25
+                    motor_id, "0x1", "OK", self.p if motor_id == 7 else home[motor_id - 1], 0.0, 0.0, 25, 25
                 )
 
             def close(self):
@@ -296,12 +310,13 @@ class TestI2rt(unittest.TestCase):
             patch.object(dm, "startup_guard"),
             patch("can.interface.Bus", side_effect=AssertionError("No CAN access")),
         ):
-            robot = get_yam_robot(channel="mockcan", zero_gravity_mode=False)
+            robot = get_yam_robot(channel="mockcan", zero_gravity_mode=False, folded_reference_rad=home)
             try:
                 self.assertFalse(checks.call_args.kwargs["repair"])
                 q = read_yam(robot, {})
                 self.assertEqual(len(q), 7)
-                robot.command_joint_pos(np.array([0] * 6 + [0.60]))
+                self.assertAlmostEqual(q[3], home[3], places=4)
+                robot.command_joint_pos(np.array(home + [0.60]))
                 time.sleep(0.05)
                 self.assertAlmostEqual(read_yam(robot, {})[-1], 0.60, places=2)
             finally:
@@ -316,7 +331,8 @@ def fake_worker(side, cfg, channel, trial, stop, run, pause, ready, powered, tx,
     if not run.wait(8):
         raise RuntimeError("Both workers failed to start")
     for _ in range(10):
-        tx.send(dict(state="running", source=side))
+        tx.send(dict(state="running", source=side, tested=list(range(1, 8)),
+                     hand_phase=3, lock_cycles=2, parked=True))
         if stop.wait(0.04):
             return
     stop.set()
@@ -344,6 +360,30 @@ class TestSupervisor(unittest.TestCase):
             self.assertTrue(all(item["source"] == side for side, item in report["sides"].items()))
             self.assertEqual([call.args[1] for call in off.call_args_list], ["fakeL", "fakeR"])
 
+    def test_pass_commits_only_the_witnessed_side(self):
+        import session
+
+        ref = [-1.13, 0.05, 0.14, -4.47, 1.65, 0.69]
+        original = dict(left=dict(DEFAULT, side="left"), right=dict(DEFAULT, side="right"))
+        pending = dict(left=dict(original["left"], follower_reference_deg=ref))
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "pair.json"
+            save(path, original)
+            with (
+                patch.object(session, "worker", fake_worker),
+                patch("builtins.print"),
+                patch("builtins.input", return_value="PASS"),
+                patch.object(session, "disable"),
+                patch.object(session, "CONFIG", path),
+                patch.object(session, "STOP", Path(td) / "STOP"),
+                patch("equipment.STATUS", Path(td) / "status.json"),
+            ):
+                session.supervise("trial", pending, {"left": "fakeL"}, True, original)
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved["right"], dict(DEFAULT, side="right"))
+            self.assertEqual(saved["left"]["follower_reference_deg"], ref)
+            self.assertEqual(mapping(saved["left"], False).follower_reference, list(map(math.radians, ref)))
+
     def test_disable_checks_state(self):
         from i2rt.motor_drivers.dm_driver import DMSingleMotorCanInterface
 
@@ -361,11 +401,72 @@ class TestSupervisor(unittest.TestCase):
 
 
 class TestRegression(unittest.TestCase):
+    def test_evt_learnt_reference_no_jump_or_drift(self):
+        import session
+        from commissioning import TrialEvidence
+        home = [-1.02, 0.08, 0.14, -4.43, 2.24, 0.69]
+        cfg = dict(DEFAULT, side="left")
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(session, "STOP", Path(directory) / "stop"),
+            patch.object(session.time, "sleep"),
+            patch.object(session, "disabled_yam_snapshot", return_value=(home + [4.23], [28] * 7)) as poll,
+        ):
+            ref, rows, _ = session.inspect_fold(cfg, "can0", learn=True)
+            self.assertEqual(poll.call_count, 3)
+            self.assertNotIn("follower_reference_deg", cfg)
+            self.assertAlmostEqual(ref[3], -4.43)
+            cfg.update(follower_reference_deg=ref)
+            cfg["verified"] = digest(cfg)
+            for trial in (True, False):
+                matrix = mapping(cfg, trial)
+                seed = list(map(math.radians, home)) + [0.0]
+                control = FollowerTarget(matrix, seed)
+                self.assertEqual(control.q, matrix.map_position([0.0] * 7))
+                proof = TrialEvidence(matrix)
+                for k in range(4):
+                    proof.observe(sample(k), seed, seed, k, False)
+                self.assertTrue(proof.export()["parked"])
+                with self.assertRaises(ValueError):
+                    FollowerTarget(matrix, [0] * 7)
+            poll.return_value = ([0] * 7, [28] * 7)
+            self.assertIsNone(session.inspect_fold(cfg, "can0", learn=True)[0])
+            with self.assertRaisesRegex(RuntimeError, "J4"):
+                session.require_fold(cfg, "can0")
+            self.assertEqual(cfg["verified"], digest(cfg))
+            cfg["follower_reference_deg"][3] = 0
+            with self.assertRaises(ValueError):
+                mapping(cfg, False)
+
+    def test_no_capture_if_moving_hot_or_unfolded(self):
+        import session
+        from equipment import UnsteadyCapture
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(session, "STOP", Path(directory) / "stop"),
+            patch.object(session.time, "sleep"),
+            patch.object(session, "disabled_yam_snapshot") as poll,
+        ):
+            poll.return_value = ([0, -0.6, -0.4, -4.47, 0, 0, 0], [26] * 7)
+            ref, _, _ = session.inspect_fold(DEFAULT, "can0", learn=True)
+            self.assertEqual(ref[1:3], [0, 0])
+            for index, value, peak in [(3, -9, 26), (2, -3, 26), (0, 0, 50)]:
+                pos = [0.0] * 7
+                pos[index] = value
+                poll.return_value = (pos, [peak] * 7)
+                self.assertIsNone(session.inspect_fold(DEFAULT, "can0", learn=True)[0])
+            poll.side_effect = [([v] + [0] * 6, [28] * 7) for v in (0, 0.6, 0)]
+            with self.assertRaises(UnsteadyCapture):
+                session.inspect_fold(DEFAULT, "can0", learn=True)
+            for ref in ([0] * 5, [float("nan")] * 6, [20] * 6):
+                with self.assertRaises(ValueError):
+                    mapping(dict(DEFAULT, follower_reference_deg=ref), True)
+
     def test_trial_requires_fresh_aligned_pose_before_enable_offer(self):
         import session
         from equipment import UnsteadyCapture
 
-        cfg = dict(DEFAULT, reference_deg=[0, 0, 0, 0, 2.4, 0])
+        cfg = dict(DEFAULT, reference_deg=[0, 0, 0, 0, 2.4, 0], follower_reference_deg=[0] * 6)
         wrong = dict(angles_deg=[0, 0, 0, 0, -1.3, 0, 0], button_raw=None)
         correct = dict(angles_deg=cfg["reference_deg"] + [0], button_raw=None)
         follower_wrong = [0, 0, 0, -4.43, 0, 0, 4]
@@ -375,13 +476,13 @@ class TestRegression(unittest.TestCase):
             patch.object(session, "stable",
                          side_effect=[wrong, Gap([4]), UnsteadyCapture(), correct, correct, correct]) as read,
             patch.object(session, "disabled_yam_snapshot", side_effect=[
-                (follower_wrong, [28] * 7), ([0] * 7, [50] * 7), ([0] * 7, [27] * 7),
+                (follower_wrong, [28] * 7), ([0] * 7, [50] * 7), *[([0] * 7, [27] * 7)] * 3,
             ]),
             patch.object(session.time, "sleep"),
             patch("builtins.print") as output,
             patch("builtins.input") as ask,
         ):
-            session.align_trial(cfg, object(), "can0")
+            session.align_start(cfg, object(), "can0", trial=True)
             self.assertEqual(read.call_count, 6)
             ask.assert_not_called()
         messages = [call.args[0] for call in output.call_args_list]
@@ -389,7 +490,7 @@ class TestRegression(unittest.TestCase):
         self.assertAlmostEqual(row["delta"], -3.7)
         self.assertTrue(row["outside"])
         self.assertEqual(messages[2:4], ["ET_ALIGN_WAIT feedback", "ET_ALIGN_WAIT steady"])
-        follower, hot = (json.loads(message.split(" ", 1)[1]) for message in messages[4:])
+        follower, hot = (json.loads(message.split(" ", 1)[1]) for message in messages[4:] if message.startswith("ET_ALIGN "))
         self.assertTrue(follower["follower"])
         self.assertTrue(follower["rows"][3]["outside"])
         self.assertEqual(follower["rows"][3]["actual"], -4.43)
@@ -447,6 +548,7 @@ class TestRegression(unittest.TestCase):
                 patch.object(session, "ready_can"),
                 patch.object(session, "Leader"),
                 patch.object(session, "stable", return_value=sample(1)),
+                patch.object(session, "disabled_yam_snapshot", return_value=([0] * 7, [28] * 7)),
                 patch.object(session.sys.stdin, "isatty", return_value=True),
                 patch("builtins.input", return_value="ENABLE"),
                 patch.object(session, "supervise", side_effect=RuntimeError("failed trial")),
@@ -454,6 +556,7 @@ class TestRegression(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "failed trial"):
                     session.start("trial", pair, pair)
             self.assertNotIn("verified", json.loads(path.read_text())["left"])
+            self.assertNotIn("follower_reference_deg", json.loads(path.read_text())["left"])
 
     def test_moved_while_missing_does_not_touch_button(self):
         from mapping import ChangedDuringGap

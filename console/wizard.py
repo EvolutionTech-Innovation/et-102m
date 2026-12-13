@@ -149,6 +149,9 @@ def _arguments(body):
             "--button",
             body["button"],
         ]
+    if action == "trial" and side in SIDES and body.get("reference") == "renew":
+        _shape(body, "side", "reference")
+        return ["trial", "--side", side, "--recalibrate-yam"]
     _shape(body, "side")
     if action == "check" and side in (*SIDES, "both"):
         return ["check", "--side", side, "--seconds", "15"]
@@ -376,9 +379,10 @@ class Wizard:
 
     def _protocol(self, part):
         if part.startswith(("ET_ALIGN ", "ET_ALIGN_WAIT ")):
-            if self.action != "trial" or self.enabled or self.prompt or self.stopping or self.cancelled:
+            if self.action not in ("trial", "run", "restart") or self.enabled or self.prompt or self.stopping or self.cancelled:
                 return True
-            if part in ("ET_ALIGN_WAIT steady", "ET_ALIGN_WAIT feedback", "ET_ALIGN_WAIT follower_feedback"):
+            if part in ("ET_ALIGN_WAIT steady", "ET_ALIGN_WAIT feedback", "ET_ALIGN_WAIT follower_feedback",
+                        "ET_ALIGN_WAIT follower_steady"):
                 self.alignment = dict(reason=part.split()[1], rows=[], close=False)
             else:
                 try:
@@ -393,7 +397,9 @@ class Wizard:
                     if data.get("follower") is True and (type(peak) is not int or not 0 <= peak <= 255):
                         return True
                     self.alignment = dict(reason="follower" if peak is not None else "pose",
-                                          rows=rows, close=data["close"], peak_temp=peak)
+                                          rows=rows, close=data["close"], peak_temp=peak,
+                                          side=data.get("side") if data.get("side") in SIDES else None,
+                                          learning=data.get("learning") is True)
                 except (TypeError, ValueError, KeyError, OverflowError):
                     return True
             self.state = "aligning"

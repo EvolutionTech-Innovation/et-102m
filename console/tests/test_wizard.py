@@ -135,6 +135,14 @@ class WizardTest(unittest.TestCase):
         self.assertEqual(record["left"]["grip_deg"], [0.0, 30.0, 60.0])
         self.assertNotIn("verified", record["left"])
 
+    def test_reference_renewal_only_for_explicit_single_trial(self):
+        for action in ("check", "run", "restart", "trial"):
+            with self.assertRaises(wizard.WizardError):
+                wizard._arguments(dict(action=action, side="both", reference="renew"))
+        self.assertEqual(wizard._arguments(dict(action="trial", side="left", reference="renew")),
+                         ["trial", "--side", "left", "--recalibrate-yam"])
+        self.assertEqual(wizard._arguments(dict(action="trial", side="right")), ["trial", "--side", "right"])
+
     def test_fixed_check(self):
         self.w.submit(dict(action="check", side="both"))
         result = self.wait("done")

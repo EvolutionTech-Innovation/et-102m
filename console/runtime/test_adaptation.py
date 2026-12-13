@@ -153,6 +153,7 @@ class TestPlan(unittest.TestCase):
                     self.config,
                     self.config,
                     expected_channels={"left": "can5", "right": "can3"},
+                    recalibrate=False,
                 )
                 self.cans.pop("can3")
                 with self.assertRaises(RuntimeError):
@@ -172,6 +173,7 @@ class TestPlan(unittest.TestCase):
                     self.config,
                     self.config,
                     expected_channels={"left": "can5", "right": "can3"},
+                    recalibrate=False,
                 )
 
     def test_clipped_leader_never_counts_as_parked(self):

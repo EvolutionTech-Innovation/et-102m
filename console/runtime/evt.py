@@ -125,6 +125,9 @@ def main():
     ]:
         p = sub.add_parser(mode, help=label)
         p.add_argument("--side", choices=SIDES if mode == "trial" else (*SIDES, "both"), required=True)
+        if mode == "trial":
+            p.add_argument("--recalibrate-yam", action="store_true",
+                           help="Re-measure only this follower reference. Requires witnessed PASS.")
         if mode == "check":
             p.add_argument("--seconds", type=int, default=8)
     sub.add_parser("stop", help="Request normal torque-off. Park and support all equipment first.")
@@ -183,7 +186,8 @@ def main():
                     raise ValueError("Choose 1–600 seconds")
                 check(selected, args.seconds)
             else:
-                start(args.mode, selected, config, expected_channels=channels)
+                start(args.mode, selected, config, expected_channels=channels,
+                      recalibrate=getattr(args, "recalibrate_yam", False))
         except BaseException as exc:
             # Keep real sample counts and missing IDs when checks or workers
             # already published a detailed failure.

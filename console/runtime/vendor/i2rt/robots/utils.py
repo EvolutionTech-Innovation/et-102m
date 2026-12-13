@@ -814,12 +814,15 @@ def detect_gripper_limits(
 
     from i2rt.motor_drivers.dm_driver import startup_guard
 
+    from mapping import folded_ok
+    reference = getattr(motor_chain, "folded_reference_rad", [0] * 6)
+
     def check_folded():
         snapshot = motor_chain.get_feedback_snapshot()
         if not motor_chain.running or not 0 <= time.monotonic_ns()-snapshot["monotonic_ns"] < 100_000_000:
             raise RuntimeError("YAM CAN feedback lost during gripper check")
         states = snapshot["motor_states"]
-        if max(abs(m.pos) for m in states[:6]) > np.deg2rad(3):
+        if len(states) != 7 or not folded_ok([m.pos for m in states[:6]], reference):
             raise RuntimeError("Support YAM at the folded pose throughout gripper travel.")
         return states[gripper_index].pos
 

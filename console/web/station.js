@@ -159,16 +159,17 @@
   const act=planAction, pairing=act==='pair', reading=act==='check';
   if(!act)return;
   all('.pairField').forEach(e=>e.hidden=!pairing);
+  set('wrenewRow',act==='trial');
   $('whelp').href=isRun(act)?'#daily':'#pair';
   put('wexplain',({
    pair:T('Use the labels on the hardware. You will capture four handle positions without changing motor zeros.','按实物标签选择接口。接下来采集四次手柄位置，不写电机零点。'),
    check:T('Read the paired leader for 15 seconds. Verify each direction and the button. No YAM commands.','只读取已配对主臂 15 秒。逐轴核对方向和悬停按钮，不向 YAM 发控制命令。'),
-   trial:T('Test one side at a time. After ENABLE, the gripper travels fully and the previous trial approval expires.','一次只试一侧。输入 ENABLE 后夹爪会全程开合，上次试动验收将失效。'),
+   trial:T('Fold and support both arms in matching poses. The first trial measures this YAM automatically. ENABLE cycles the gripper and revokes prior approval. PASS saves the reference.','主从臂对齐回折并托稳，合拢手柄。首次试动会自动测量本侧基准。ENABLE 后夹爪全程开合，上次验收失效。通过 PASS 才保存基准。'),
    restart:T('Check the selected pairs and restore their CAN links if needed. Ubuntu may ask for permission. Type ENABLE only after the checks. The grippers will cycle.','先检查所选配对，必要时尝试恢复已配对的 CAN 连接，Ubuntu 可能请求授权。检查通过后需输入 ENABLE，夹爪会自动开合。'),
    run:T('The controller checks calibration and hardware before asking for ENABLE. A full gripper cycle follows confirmation.','控制器会先核对标定与硬件。通过后需手动输入 ENABLE，夹爪会全程开合。')
   })[act]);
   put('wsafety',pairing||reading?T('I verified the side and stopped recording and control. The arms are supported, YAM is off and the leader is powered.','已确认侧别，停止录制和遥操，手臂已支撑，从臂断电，主臂通电。'):T('I am at the physical stop. The arms are folded, handles closed, hold released, paths clear and recording stopped.','我在现场且可随时急停，已回折、手柄合拢、解除悬停，路径和夹爪已清空，已停录。'));
-  put('wbegin',pairing?T('Read reference','读取基准'):reading?T('Check for 15 s','检查 15 秒'):T('Check before enabling','开始使能前检查'));
+  put('wbegin',pairing?T('Read reference','读取基准'):reading?T('Check for 15 s','检查 15 秒'):act==='trial'?T('Calibrate & check','对齐标定并检查'):T('Check before enabling','开始使能前检查'));
   const available=!pairing||($('wusb').value&&$('wcan').value&&$('wbutton').value);
   $('wbegin').disabled=!available||!$('wconfirmed').checked||busy||!!failCount||!ready||active()||!dev?.installed||dev?.busy||dev?.inspection;
  }
@@ -181,6 +182,7 @@
  function menus(reset=false){
   if(!planAction)return;
   const sides=isRun(planAction)?['auto','both','left','right']:planAction==='check'?['left','right','both']:['left','right'];
+  if(reset)$('wrenew').checked=false;
   if(reset)for(const k of ['wside','wusb','wcan','wbutton'])$(k).value='';
   selectMenu('wside',sides.map(s=>[s,sideLabel(s)]));
   const placeholder=['',T('Choose from labels','按实物标签选择')];
@@ -216,15 +218,19 @@
   const align=st.state==='paused'&&isRun(st.action)&&!controlKey?
      T('Support the arms and check the connection. Realign the arms and restore the previous handle opening and hold button state. Resume appears after alignment is verified.',
        '请托稳机械臂、排查连接，重新对齐主从臂。将手柄开度和悬停按键恢复到暂停前的状态。控制器确认对齐后才会显示恢复按钮。'):'';
-  const checking=active()&&st.state==='aligning'&&st.action==='trial'&&!failCount;
-  const alignment=st.action==='trial'&&!failCount&&(checking||st.state==='error')?st.alignment:null;
+  const checking=active()&&st.state==='aligning'&&hasPower&&!failCount;
+  const alignment=hasPower&&!failCount&&(checking||st.state==='error')?st.alignment:null;
   const follower=alignment?.reason==='follower';
   const hot=follower&&alignment.peak_temp>=50;
   const instruction=follower?(hot?T(
-   'Allow the YAM to cool below 50°C. Check highlighted follower joints against the folded zero pose.',
-   '请等 YAM 降到 50°C 以下，并核对高亮从臂关节的回折零位。'):T(
-   'The highlighted YAM joints are outside ±3° of folded zero. Verify the starting pose and support the follower.',
-   '高亮的 YAM 从臂关节偏离回折零位超过 3°。请托稳从臂并核对起始姿态。')):alignment?.reason==='follower_feedback'?T(
+   'Allow the YAM to cool below 50°C. Check highlighted follower joints against the folded pose.',
+   '请等 YAM 降到 50°C 以下，并核对高亮从臂关节的回折姿态。'):alignment.learning?T(
+   'Support the YAM in its standard folded pose. Highlighted joints are outside the initial calibration range.',
+   '请托稳从臂，按标准姿态回折。高亮关节超出首次标定范围。'):T(
+   'Return the highlighted YAM joints to the saved pose. After replacing hardware, pair this side again.',
+   '请托稳从臂，将高亮关节调回已标定姿态。更换硬件后请重新配对本侧。')):alignment?.reason==='follower_steady'?T(
+   'Support the YAM and hold still. Checking again automatically.',
+   '请托稳从臂并保持不动，系统正在自动复测。'):alignment?.reason==='follower_feedback'?T(
    'Waiting for disabled YAM feedback. Check YAM power, CAN, and whether another controller is active.',
    '正在等待从臂卸力状态反馈。请检查 YAM 电源、CAN 连接及其他遥操程序。'):alignment?.reason==='feedback'?T(
    'Waiting for fresh leader feedback. Check the leader connection. Follower remains off.',
@@ -233,7 +239,7 @@
    '请托稳主臂并松开悬停按钮。从臂保持未使能。'):T(
    'Return the highlighted joints to their paired angles. Close the handle and hold still. Follower remains off.',
    '请将高亮关节调回配对角度，合拢手柄并保持稳定。从臂保持未使能。');
-  put('wstep',!active()?ended:pr?promptText(key):checking?instruction:align||warning||underway);
+  put('wstep',!active()?ended:pr?promptText(key):checking?(alignment?.side?sideLabel(alignment.side)+' · ':'')+instruction:align||warning||underway);
   const rows=alignment?.rows||[];
   set('walign',!!rows.length);
   $('walignRows').replaceChildren(...rows.map((row,i)=>{
@@ -258,7 +264,10 @@
     T(st.error,'回位未得到确认，请现场核实手臂位置与供电。'):st.error;
   const detail=follower?T('YAM peak temperature ','YAM 从臂最高温度 ')+alignment.peak_temp+'°C':alignment?.close?
    T('Handle is open. Close it fully.','手柄未合拢，请完全合拢。'):'';
-  put('wphysical',key==='enable'?last.join('\n'):[detail,message].filter(Boolean).join('\n'));
+  const refLine=lines.find(x=>x.startsWith('YAM folded reference (degrees) '));
+  if(key==='enable'&&refLine)last.push(refLine.replace('YAM folded reference (degrees)',T('YAM reference (°)','本侧 YAM 回折基准（°）')));
+  const cause=st.state==='error'||hot?[...lines].reverse().find(x=>/YAM (temperature|folded pose|thermal guard) \//.test(x)):'';
+  put('wphysical',key==='enable'?last.join('\n'):[detail,cause,message].filter(Boolean).join('\n'));
   const samples=Object.entries(fresh(snap)?snap.sides||{}:{}).map(([s,d])=>{
    let t=sideLabel(s)+' · '+T('samples ','读取 ')+(d.samples||0);
    if(d.tested)t+='   '+T('axes ','已测轴 ')+d.tested.join(', ')+'   '+T('grip ','夹爪 ')+d.hand_phase+'/3   '+T('hold ','锁定 ')+d.lock_cycles+'   '+(d.parked?T('parked','已回折'):T('away','未回折'));
@@ -384,10 +393,12 @@
  });
  $('wback').onclick=()=>{planAction='';error='';paint()};
  $('wconfirmed').onchange=setupText;
- for(const id of ['wside','wusb','wcan','wbutton'])$(id).onchange=()=>{$('wconfirmed').checked=false;setupText()};
+ $('wrenew').onchange=()=>{$('wconfirmed').checked=false;setupText()};
+ for(const id of ['wside','wusb','wcan','wbutton'])$(id).onchange=()=>{$('wrenew').checked=false;$('wconfirmed').checked=false;setupText()};
  $('wbegin').onclick=()=>{
   if($('wbegin').disabled||!planAction||!$('wconfirmed').checked||!ready)return;
   const body={action:planAction,side:chosen()};
+  if(planAction==='trial'&&$('wrenew').checked)body.reference='renew';
   if(planAction==='pair')Object.assign(body,{port:$('wusb').value,serial:$('wcan').value,button:$('wbutton').value});
   $('wconfirmed').checked=false;send(body)
  };

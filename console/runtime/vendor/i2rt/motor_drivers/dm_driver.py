@@ -508,7 +508,9 @@ class DMChainCanInterface(MotorChain):
         ):
             raise RuntimeError("Non-finite CAN feedback")
         if any(max(m.temperature_rotor, m.temperature_mos) >= 55 for m in motor_feedback):
-            raise RuntimeError("YAM thermal guard reached. Support the arm and stop.")
+            hot = max(motor_feedback, key=lambda m: max(m.temperature_rotor, m.temperature_mos))
+            raise RuntimeError(f"YAM thermal guard / 温度保护 ID {hot.id} "
+                               f"{max(hot.temperature_rotor, hot.temperature_mos):.0f}°C. Support the arm and stop.")
         timestamp_ns = time.time_ns()
         with self.state_lock:
             if started_ns <= self._feedback_monotonic_ns:
