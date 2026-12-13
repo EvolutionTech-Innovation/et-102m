@@ -6,7 +6,7 @@ A 6+1 DoF leader arm for single- and dual-arm teleoperation. Read the leader fro
 
 > **RC6 is a prerelease for supervised evaluation.** Offline tests and simulation cannot establish hardware readiness. Field commissioning is still required. The public demo uses example data and cannot move a robot.
 
-![The local YAM console with a simulated controller](docs/media/console.png)
+![English-language YAM console with simulated feedback](docs/media/console-en.png)
 
 *Simulated feedback. Check clearance and shutdown at the equipment.*
 
