@@ -5,6 +5,8 @@ import math
 import time
 from typing import Any
 
+from leader import Gap, level
+
 
 def vector(values: Any, length: int = 7) -> list[float]:
     result = [float(x) for x in values]
@@ -152,10 +154,13 @@ class ShortInputGap:
 
     WINDOW_S = 0.5
     REQUIRED_SAMPLES = 3
+    SWITCH_STABLE_S = 0.080
 
     def __init__(self, error: Exception, last_sample: dict, now: float, *, until_fresh: bool = False):
         if type(until_fresh) is not bool:
             raise ValueError("Input recovery mode must be a boolean")
+        self.button_only = self._button_only(error, last_sample)
+        self.candidate = self.stable_since = self.last_observation = None
         self.enabled = transient_input_error(error)
         self.until_fresh = until_fresh
         self.deadline = None if until_fresh else now + self.WINDOW_S
@@ -166,7 +171,19 @@ class ShortInputGap:
     def can_retry(self, now: float) -> bool:
         return self.enabled and (self.deadline is None or now < self.deadline)
 
-    def interrupted(self, error: Exception) -> None:
+    @staticmethod
+    def _button_only(error, last):
+        if not isinstance(error, Gap) or error.missing != [7] or error.observed_deg is None:
+            return False
+        # A missing button is only isolated if all axes and handle replied in
+        # time and remained close to the last accepted input throughout.
+        angles = vector(error.observed_deg)
+        return all(abs(a - math.degrees(b)) <= 2.0
+                   for a, b in zip(angles, vector(last["position"])))
+
+    def interrupted(self, error: Exception, last=None) -> None:
+        self.button_only = self.button_only and last is not None and self._button_only(error, last)
+        self.candidate = None
         self.complete_samples = 0
         if not transient_input_error(error):
             self.enabled = False
@@ -215,10 +232,31 @@ def follower_reference(cfg):
     return ref
 
 
-def folded_ok(actual_rad, reference_rad):
+# Only startup and gripper calibration use this window. Trial evidence,
+# physical joint limits and measured return checks remain separate.
+YAM_START_DEG = 8.0
+
+
+def folded_ok(actual_rad, reference_rad, *, tolerance_deg=PAIR_TOLERANCE_DEG):
     return all(abs(a) <= math.radians(FOLD_CAP_DEG)
-               and abs(a - b) <= math.radians(PAIR_TOLERANCE_DEG)
+               and abs(a - b) <= math.radians(tolerance_deg) + 1e-12
                for a, b in zip(vector(actual_rad, 6), vector(reference_rad, 6)))
+
+
+def check_yam_start(actual_rad, reference_rad):
+    actual, reference = vector(actual_rad, 6), vector(reference_rad, 6)
+    if folded_ok(actual, reference, tolerance_deg=YAM_START_DEG):
+        return
+    reasons = []
+    for j, (a, r) in enumerate(zip(actual, reference), 1):
+        if abs(a) > math.radians(FOLD_CAP_DEG):
+            cause = f"absolute / 绝对角 > {FOLD_CAP_DEG:g}°"
+        elif abs(a-r) > math.radians(YAM_START_DEG)+1e-12:
+            cause = f"offset / 偏差 > {YAM_START_DEG:g}°"
+        else:
+            continue
+        reasons.append(f"J{j} {math.degrees(a):+.2f}° (Δ{math.degrees(a-r):+.2f}°, {cause})")
+    raise ValueError("YAM folded pose / 回折姿态 " + ", ".join(reasons))
 
 
 def build_mapping(config, limits, trial):
@@ -280,11 +318,11 @@ class ChangedDuringGap(RuntimeError):
 class FollowerTarget:
     """Single pair state machine. Use no cached input as a new measurement."""
 
-    def __init__(self, mapping, seed):
+    def __init__(self, mapping, seed, *, button_mode=None):
+        self.button_mode = button_mode
         self.mapping = mapping
         self.q = mapping.hold_position(seed)
-        if not folded_ok(seed[:6], mapping.follower_reference):
-            raise ValueError("Return the follower to its calibrated folded pose.")
+        check_yam_start(seed[:6], mapping.follower_reference)
         if not -0.03 <= seed[6] <= 1.03:
             raise ValueError("Follower gripper outside the detected endpoints")
         self.last = None
@@ -307,8 +345,7 @@ class FollowerTarget:
         if any(abs(a - b) > math.radians(tolerance)
                for a, b in zip(leader, self.mapping.leader_reference)):
             raise ValueError("Return the leader to its paired pose")
-        if not folded_ok(measured[:6], self.mapping.follower_reference):
-            raise ValueError("Return the follower to its calibrated folded pose")
+        check_yam_start(measured[:6], self.mapping.follower_reference)
         held = self.mapping.hold_position(measured)
         if any(abs(a - b) > math.radians(1) for a, b in zip(measured[:6], held[:6])):
             raise ValueError("Measured home outside the command envelope")
@@ -326,7 +363,7 @@ class FollowerTarget:
         if not self.gap:
             self.gap = ShortInputGap(error, self.last, min(self.t, now))
         else:
-            self.gap.interrupted(error)
+            self.gap.interrupted(error, self.last)
 
     def step(self, sample, locked, now, *, feedback=None):
         if self.last and now - self.t >= ShortInputGap.WINDOW_S:
@@ -348,14 +385,35 @@ class FollowerTarget:
                 raise ChangedDuringGap("Leader link interrupted. Support the follower and stop.")
             old_button = self.last.get("button_raw")
             new_button = sample.get("button_raw")
-            if (
-                (old_button is None) != (new_button is None)
-                or old_button is not None
-                and abs(old_button - new_button) > 10
-            ):
+            if (old_button is None) != (new_button is None):
+                raise ChangedDuringGap("Button identity changed during input loss.")
+            changed = old_button is not None and abs(old_button - new_button) > 10
+            isolated = self.button_mode == "latching" and self.gap.button_only and old_button is not None
+            if isolated:
+                # A latching board reports the selected state on every read.
+                # Require three independent full sets at the same level. A
+                # bounce or another miss restarts the count, never the timer.
+                candidate = level(new_button)
+                if (self.gap.candidate != candidate or self.gap.complete_samples == 0
+                        or now - self.gap.last_observation >= 0.060):
+                    self.gap.complete_samples = 0
+                    self.gap.candidate = candidate
+                    self.gap.stable_since = now
+                if any(abs(a-b) > math.radians(2) for a,b in zip(raw, self.last["position"])):
+                    self.gap.button_only = False
+                    isolated = False
+            if changed and not isolated:
                 raise ChangedDuringGap("Button changed while the leader link was interrupted.")
-            if not self.gap.observe(sample, now):
+            prev_count = self.gap.complete_samples
+            ready = self.gap.observe(sample, now)
+            if self.gap.complete_samples > prev_count:
+                self.gap.last_observation = now
+            elif isolated:
+                self.gap.complete_samples = 0
+            if not ready or (changed and now - self.gap.stable_since < ShortInputGap.SWITCH_STABLE_S):
                 return None
+            if changed and (not math.isfinite(tracking) or tracking > 3.0 or jaw_error > 0.10):
+                raise ChangedDuringGap("Check follower tracking before accepting a changed switch.")
             travel = math.degrees(max(abs(a-b) for a,b in zip(raw[:6], self.last["position"][:6])))
             if travel > GAP_TRAVEL_DEG:
                 raise ChangedDuringGap("Leader moved too far during input loss. Realign to resume.")

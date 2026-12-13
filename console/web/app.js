@@ -396,7 +396,7 @@ function drawGrip(){
  $('needle').setAttribute('d','M14 '+Y(y)+'H'+X(ratio)+'V152');
  $('dot').setAttribute('cx',X(ratio));$('dot').setAttribute('cy',Y(y));
  put('yr',(a[0]+ratio*delta).toFixed(1)+'°');put('yp',(100*y).toFixed(1)+'%');
- put('ymap',T('Preview only. Drag to test the curve without moving YAM.','拖动滑块预览映射曲线，不会驱动 YAM。'));
+ put('ymap',local?T('Comfort point ','舒适点 ')+a[2].toFixed(1)+'° = '+Math.round(100*v[2])+'% · '+T('Target preview only. Dragging does not move YAM. Live feedback is shown during the trial.','目标开度预览，拖动不会驱动 YAM。实际反馈见试动页面。'):T('Example target curve only. The slider does not move YAM.','示例曲线 · 仅预览目标开度，拖动不会驱动 YAM。'));
 }
 async function loadPlan(){
  if(!local){drawYam();return}

@@ -10,6 +10,71 @@ from motion import ActionToken, ParkTrajectory
 from test_runtime import DEFAULT, sample
 
 
+class TestTrialReturn(unittest.TestCase):
+    def test_button_gap_recheck_and_separate_park(self):
+        from types import SimpleNamespace as Box
+        from unittest.mock import Mock, patch
+        from session import TrialReturnCheck
+        from leader import Gap
+        m = Box(trial_epoch=Box(value=0), trial_request=Box(value=0))
+        check = TrialReturnCheck(m)
+        leader = Mock(goal=[0]*6)
+        leader.decoder.locked = True
+        leader.release.side_effect = lambda: setattr(leader, "goal", None)
+        st = dict(command=[0]*7)
+        original = dict(sample(1), button_raw=180)
+        tick = 0
+        def actual():
+            st["yam"] = dict(sequence=tick, monotonic_ns=time.monotonic_ns())
+            return [0]*7
+        def read():
+            nonlocal tick
+            tick += 1
+            return dict(sample(tick), button_raw=signal)
+        leader.read.side_effect = read
+        def observe():
+            check.observe(leader, original, st, actual)
+        def confirm():
+            return check.confirm(leader, original, st, actual, lambda: None, lambda: False)
+        with patch("time.time_ns", side_effect=lambda: tick*50_000_000):
+            signal = 180
+            for _ in range(7):
+                observe()
+            self.assertEqual(st["trial_reason"], "button")
+            signal = 0
+            for _ in range(6):
+                observe()
+            self.assertEqual(st["trial_action"], "unlock")
+            m.trial_request.value = -st["trial_epoch"]
+            leader.read.side_effect = Gap([7])
+            self.assertFalse(confirm())
+            leader.release.assert_not_called()
+            leader.read.side_effect = read
+            for _ in range(6):
+                observe()
+            self.assertFalse(confirm())
+            leader.release.assert_not_called()
+            m.trial_request.value = -st["trial_epoch"]
+            self.assertFalse(confirm())
+            leader.release.assert_called_once()
+            self.assertFalse(st["trial_action"])
+            for _ in range(6):
+                observe()
+            self.assertEqual(st["trial_action"], "park")
+            self.assertFalse(confirm())
+            m.trial_request.value = st["trial_epoch"]
+            signal = 180
+            self.assertFalse(confirm())
+            signal = 0
+            for _ in range(6):
+                observe()
+            self.assertFalse(confirm())
+            m.trial_request.value = st["trial_epoch"]
+            self.assertTrue(confirm())
+            self.assertFalse(st["ready_before_return"])
+            leader.apply_button.assert_not_called()
+
+
 class TestActions(unittest.TestCase):
     def test_state_bound_single_use_and_fragmented_input(self):
         events = []
@@ -82,13 +147,43 @@ class TestReturn(unittest.TestCase):
         p = ParkTrajectory(self.m, self.goal, self.start, self.start, 0)
         with self.assertRaisesRegex(RuntimeError, "not tracking"):
             p.tick([1] * 6 + [0.72], 2, 0.01)
-        with self.assertRaisesRegex(RuntimeError, "timed out"):
-            p.tick(self.start, 2, 0.2)
+        self.assertEqual(p.tick(self.start, 2, 0.2), (None,False))
+        self.assertEqual(p.tick(self.start, 2, 0.21), (None,False))
+        self.assertEqual(p.progress,0)
+        q,done = p.tick(self.start,3,0.22)
+        self.assertFalse(done)
+        self.assertAlmostEqual(p.progress,0.01)
+        self.assertEqual(p.skipped,1)
+        with self.assertRaisesRegex(RuntimeError, "timed out.*tick"):
+            p.tick(q, 4, 0.73)
         p = ParkTrajectory(self.m, self.goal, self.start, self.start, 0)
         with self.assertRaises(RuntimeError):
-            for i in range(1, 1000):
+            for i in range(1, 1601):
                 _, done = p.tick(self.start, i, i * 0.01)
                 self.assertFalse(done)
+
+    def test_production_arrival_separate_from_start_projection(self):
+        import math
+        for degrees,jaw,expected in [(1.05,.07,True),(2,.08,True),(2.01,0,False),(0,.081,False)]:
+            p = ParkTrajectory(self.m,self.goal,self.goal,self.goal,0)
+            self.assertEqual(p.timeout,15)
+            actual = self.goal[:]
+            actual[5] += math.radians(degrees)
+            actual[6] += jaw
+            for i in range(1,90):
+                _,done = p.tick(actual,i,.01*i)
+            self.assertEqual(done,expected)
+        self.assertAlmostEqual(math.degrees(p.POSITION_TOL),1)
+
+    def test_delayed_step_discards_settle_time(self):
+        p = ParkTrajectory(self.m,self.goal,self.goal,self.goal,0)
+        for i in range(1,50):
+            p.tick(self.goal,i,i*.01)
+        self.assertEqual(p.tick(self.goal,50,.601),(None,False))
+        self.assertFalse(p.tick(self.goal,51,.611)[1])
+        for i in range(52,80):
+            _,done = p.tick(self.goal,i,.611+.01*(i-51))
+        self.assertTrue(done)
 
     def test_fresh_measured_arrival_required(self):
         p = ParkTrajectory(self.m, self.goal, self.goal, self.goal, 0)
@@ -153,6 +248,12 @@ class TestResume(unittest.TestCase):
 
 class TestWorkerBarrier(unittest.TestCase):
     def test_no_follower_command_before_peer_commit_even_after_retry(self):
+        self.exercise(False)
+
+    def test_real_worker_latching_gap_during_release(self):
+        self.exercise(True)
+
+    def exercise(self, trial):
         import itertools
         import tempfile
         import threading
@@ -169,6 +270,10 @@ class TestWorkerBarrier(unittest.TestCase):
             )
             stop, run, pause, ready, powered = (threading.Event() for _ in range(5))
             pause.motion = m
+            if trial:
+                m.trial_epoch, m.trial_request = SimpleNamespace(value=0), SimpleNamespace(value=0)
+                m.interrupts = dict(left=SimpleNamespace(value=0))
+                m.ack = dict(left=SimpleNamespace(value=0))
             run.set()
             stats = status("off")
             ids, seq = itertools.count(1), itertools.count(1)
@@ -176,9 +281,18 @@ class TestWorkerBarrier(unittest.TestCase):
             leader.decoder.locked = False
             leader.apply_button.return_value = False
 
+            if trial:
+                from leader import Button, Gap, Leader
+                leader.decoder, leader.mode, leader.sent = Button("latching"), "latching", 0
+                leader.apply_button.side_effect = lambda s: Leader.apply_button(leader, s)
+                leader.release.side_effect = lambda: Leader.release(leader)
+
             def read():
-                time.sleep(0.004)
-                return sample(next(ids))
+                time.sleep(0.005)
+                i = next(ids)
+                if trial and i == 2:
+                    raise Gap([7])
+                return dict(sample(i), button_raw=180 if trial and i==1 else 0)
 
             leader.read.side_effect = read
             robot = Mock()
@@ -194,6 +308,9 @@ class TestWorkerBarrier(unittest.TestCase):
             trials = 0
 
             def dispatch(q):
+                if trial:
+                    commands.append((pause.is_set(), m.park.is_set()))
+                    return
                 commands.append((m.resume.value, m.release.value))
                 if len(commands) == 1:
                     pause.set()
@@ -204,6 +321,13 @@ class TestWorkerBarrier(unittest.TestCase):
 
             def peer(st):
                 nonlocal trials
+                if trial:
+                    if st.get("trial_action"):
+                        committed.append(st["trial_action"])
+                        m.trial_request.value = st["trial_epoch"] * (-1 if committed[-1]=="unlock" else 1)
+                    if st.get("at_entry"):
+                        stop.set()
+                    return
                 if st["state"] != "paused":
                     return
                 n = m.resume.value
@@ -223,7 +347,7 @@ class TestWorkerBarrier(unittest.TestCase):
                 elif n and st.get("resume_ready") == n:
                     m.commit.value = n
 
-            cfg = dict(DEFAULT, port=f"/proc/self/fd/{serial.fileno()}")
+            cfg = dict(DEFAULT, button="latching" if trial else "off", port=f"/proc/self/fd/{serial.fileno()}")
             watchdog = threading.Timer(5.0, stop.set)
             with (
                 patch.object(session, "STOP", Path(td) / "STOP"),
@@ -244,7 +368,7 @@ class TestWorkerBarrier(unittest.TestCase):
                         "left",
                         cfg,
                         "mockcan",
-                        False,
+                        trial,
                         stop,
                         run,
                         pause,
@@ -256,6 +380,15 @@ class TestWorkerBarrier(unittest.TestCase):
                 finally:
                     watchdog.cancel()
                     watchdog.join()
+            if trial:
+                self.assertEqual(exits, [0], stats)
+                self.assertEqual(["unlock","park"], committed, stats)
+                self.assertTrue(stats.get("at_entry"))
+                self.assertFalse(stats.get("ready_before_return"))
+                self.assertEqual((False,False), commands[0])
+                self.assertEqual((False,False), commands[1])
+                self.assertTrue(all(not paused and park for paused,park in commands[2:]))
+                return
             self.assertGreaterEqual(committed.count(1), 2)
             self.assertGreaterEqual(committed.count(2), 2)
             self.assertEqual([(0, 0), (2, 2)], commands)
@@ -288,6 +421,17 @@ def simulated_side(side, cfg, channel, trial, stop, run, pause, ready, powered, 
                           return_ready=True, yam=dict(monotonic_ns=time.monotonic_ns()))
             else:
                 st.update(state="parking", at_entry=True, return_epoch=return_epoch(m))
+        elif trial and pause.is_set():
+            m = pause.motion
+            epoch = 2 if m.trial_request.value in (-1, 2) else 1
+            m.trial_epoch.value = epoch
+            st.update(state="paused", trial_epoch=epoch, trial_reason="ready",
+                      trial_action="unlock" if epoch == 1 else "park",
+                      button="locked" if epoch == 1 else "unlocked",
+                      yam=dict(monotonic_ns=time.monotonic_ns()))
+            if m.trial_request.value == 2:
+                pause.clear()
+                m.park.set()
         elif pause.is_set():
             n = pause.motion.resume.value
             st.update(state="paused", resume_aligned=True, resume_ready=n)
@@ -338,8 +482,10 @@ class TestSupervisor(unittest.TestCase):
                     events.append(msg)
                     if msg.startswith("ET_CONTROL resume "):
                         os.write(tx, ("RESUME " + msg.split()[2] + "\n").encode())
+                    elif msg.startswith("ET_CONTROL unlock "):
+                        os.write(tx, ("UNLOCK " + msg.split()[2] + "\n").encode())
                     elif msg.startswith("ET_CONTROL park ") and (
-                        not interrupt or "ET_RESUMED" in events
+                        not interrupt or "ET_RESUMED" in events or (trial and "ET_TRIAL_RECHECK" in events)
                     ):
                         if ordinary_stop:
                             stop.touch()
@@ -374,6 +520,14 @@ class TestSupervisor(unittest.TestCase):
         finally:
             os.close(rx)
             os.close(tx)
+
+    def test_trial_gap_no_resume_or_pass(self):
+        events = self.run_session(True, trial=True)
+        self.assertEqual(1, sum(m.startswith("ET_CONTROL unlock ") for m in events))
+        self.assertLess(events.index("ET_TRIAL_RECHECK"), events.index("ET_PARKING"))
+        self.assertEqual(events.count("ET_PARKING"), 1)
+        self.assertLess(events.index("ET_PARKED"), events.index("ET_TRIAL_UNVERIFIED"))
+        self.assertNotIn("ET_RESUMED", events)
 
     def test_explicit_dual_resume_then_park(self):
         events = self.run_session(True)

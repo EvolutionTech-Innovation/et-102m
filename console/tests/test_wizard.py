@@ -175,6 +175,13 @@ class WizardTest(unittest.TestCase):
                          ["trial", "--side", "left", "--recalibrate-yam"])
         self.assertEqual(wizard._arguments(dict(action="trial", side="right")), ["trial", "--side", "right"])
 
+    def test_pair_mode_change_is_explicit(self):
+        self.assertNotIn("--change-button", wizard._arguments(PAIR))
+        self.assertIn("--change-button", wizard._arguments(dict(PAIR, change_button="yes")))
+        for flag in [False, "no", "true", ""]:
+            with self.assertRaises(wizard.WizardError):
+                wizard._arguments(dict(PAIR, change_button=flag))
+
     def test_hold_mode_override_is_trial_only(self):
         self.assertEqual(wizard._arguments(dict(action="trial", side="left", hold="latching")),
                          ["trial", "--side", "left", "--hold-mode", "latching"])
@@ -252,6 +259,45 @@ class WizardTest(unittest.TestCase):
         self.assertIn('["adapt", "--side", "auto", "--run"]', result["lines"][0])
         self.assertIn("Fixture normal shutdown complete", result["lines"])
 
+    def test_paused_trial_separate_actions(self):
+        from unittest.mock import Mock
+        w = self.w
+        w.action, w.side, w.id = "trial", "left", "trial-test"
+        w.state = "running"
+        w.active = w.enabled = True
+        w.child = Mock()
+        w.child.poll.return_value = None
+        try:
+            w._capture(wizard.PAUSE + "\n")
+            self.assertEqual(w.state, "paused")
+            def issue(action, token, button):
+                row = dict(state="paused", button=button, trial_action=action, trial_reason="ready")
+                data = dict(schema=1, mode="trial", state="paused", session=w.id, sides=dict(left=row),
+                            timestamp=time.time(), stamp=time.monotonic())
+                (self.kit / "hd-status.json").write_text(json.dumps(data))
+                import support
+                with patch.object(support, "STATE", self.kit):
+                    self.assertEqual(support.snapshot()["sides"]["left"], row)
+                w._capture(f"ET_CONTROL {action} {token}\n")
+                return dict(action=action, value=action.upper(), id=w.id, nonce=token)
+            with patch.object(wizard.os, "write", side_effect=lambda fd, data: len(data)) as sent:
+                old = issue("unlock", "a"*32, "missing")
+                with self.assertRaises(wizard.WizardError):
+                    w.submit(old)
+                old = issue("unlock", "b"*32, "locked")
+                w.submit(old)
+                w._capture("ET_CONTROL clear\nET_TRIAL_RECHECK\n")
+                self.assertEqual(w.state, "paused")
+                request = issue("park", "c"*32, "unlocked")
+                with self.assertRaises(wizard.WizardError):
+                    w.submit(old)
+                w.submit(request)
+                w._capture("ET_CONTROL clear\nET_PARKING\n")
+                self.assertEqual(w.state, "parking")
+                self.assertEqual(sent.call_count, 2)
+        finally:
+            w.active, w.child = False, None
+
     def test_paused_requires_stop_and_does_not_resume(self):
         self.script.write_text(
             FAKE.replace(
@@ -305,6 +351,31 @@ class WizardTest(unittest.TestCase):
         self.w.close()
         self.assertIn("Fixture normal shutdown complete", self.wait("cancelled")["lines"])
 
+
+class LeaderShift(unittest.TestCase):
+    def test_scoped_notices(self):
+        w = wizard.Wizard()
+        w.action, w.side, w.state = "trial", "left", "working"
+        def event(side="left", joint=2, delta=3.5, phase="moving"):
+            w._capture("ET_LEADER_SHIFT "+json.dumps(dict(side=side, joint=joint, degrees=delta, phase=phase))+"\n")
+        event()
+        w.enabled = True
+        event("right")
+        event(delta=float('nan'))
+        event(joint=7)
+        event(phase="park")
+        w._capture("ET_LEADER_SHIFT bad\n")
+        self.assertFalse(w.status()["leader_shift"])
+        event()
+        event(phase="steady",delta=2)
+        self.assertEqual(w.status()["leader_shift"]["left"],dict(joint=2, degrees=3.5, phase="steady"))
+        self.assertEqual(w.state,"working")
+        w._capture(wizard.FOLLOWING+"\n")
+        self.assertTrue(w.status()["leader_shift"])
+        with patch("wizard._clock", return_value=w.shift_until+1):
+            self.assertFalse(w.status()["leader_shift"])
+        w._reset()
+        self.assertFalse(w.status()["leader_shift"])
 
 class FixedPrompts(unittest.TestCase):
     def test_native_enable_and_pass_match(self):

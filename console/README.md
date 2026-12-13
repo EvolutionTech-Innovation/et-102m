@@ -1,6 +1,6 @@
 # Evolution Tech ET-102M
 
-**6+1 DoF HD leader arm · Local YAM control · 1.0.0-rc18**
+**6+1 DoF HD leader arm · Local YAM control · 1.0.0-rc24**
 
 The teleoperation software is Apache-2.0. See ET-102M-Terms.txt for the official edition terms and NOTICE for third-party notices and asset terms. Ubuntu desktop users can open ET-102M from Applications and skip the ZIP installation below. Each physical pair needs a witnessed trial. Simulation alone cannot validate the wiring, directions, gripper travel or shutdown of your unit.
 
@@ -36,7 +36,7 @@ Keep the terminal open. Choose **YAM control** at the address it prints, normall
 ## First session
 
 1. Stop recording and other controllers. Support the arms. Disconnect power and USB before handling connectors. Label each side. Follow [connection checks](web/index.html#test) to verify SocketCAN at 1 Mbit/s. Recheck after a reboot or reconnection.
-2. With YAM off and the leader powered, open **YAM → Pair & calibrate**. Match the side, leader USB path, YAM adapter serial and hold button. New pairs start with Latching selected. Choose Momentary if the signal resets on release. Choose Not fitted for an arm without a switch. Existing pairs retain their saved type. Capture four handle positions. Type the requested `left` or `right` to save. Run **Check input** for 15 seconds. Resolve missing replies or incorrect sides first.
+2. With YAM off and the leader powered, open **YAM → Pair & calibrate**. Match the side, leader USB path, YAM adapter serial and hold button. New pairs start with Latching selected. Recalibration retains the previous setting on each side. To change it, check **Change hold mode for this side** first. Choose Momentary if the signal resets on release. Choose Not fitted for an arm without a switch. Existing pairs retain their saved type. Capture four handle positions. Type the requested `left` or `right` to save. Run **Check input** for 15 seconds. Resolve missing replies or incorrect sides first.
 3. Follow the [guided trial](web/index.html#pair) on one side at a time. Prepare YAM per its manual. Clear the workspace and verify the devices before entering `ENABLE` and clicking **Enable on site**. The trial uses the displayed folded leader pose. Confirm it before ENABLE. Only PASS stores this new reference. Test each direction, grip and hold if fitted. Confirm all tested axes, grip, hold and the supported folded pose before choosing **Return and stop**. A return alone does not qualify as a passed trial. Enter `PASS` only after checking the physical result and confirming torque is off. Repeat after pairing again.
 4. For [daily use](web/index.html#daily), choose **YAM → Teleoperation → Start / recover**, select the verified sides, confirm readiness and click **Check before enabling**. Recheck the labels before each enable. Wait for **Following**. During operation use **Diagnostics → Controller → Live** to view status without a second serial reader.
 

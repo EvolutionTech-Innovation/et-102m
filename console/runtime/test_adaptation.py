@@ -32,6 +32,22 @@ def fixture(side):
 
 
 class TestPlan(unittest.TestCase):
+    def test_default_and_restart_keep_preferences_without_pairing(self):
+        with tempfile.TemporaryDirectory() as t:
+            path=Path(t)/"hd.json"
+            with patch.object(adaptation,"CONFIG",path), patch.object(adaptation,"inventory",return_value=({},{})):
+                empty=adaptation.current_plan()
+                self.assertFalse(path.exists())
+                for side in ("left","right"):
+                    self.assertFalse(empty["sides"][side]["paired"])
+                    self.assertEqual(empty["sides"][side]["button"],"latching")
+                path.write_text(json.dumps(self.config))
+                before=path.read_bytes()
+                for _ in range(3):
+                    d=adaptation.current_plan()
+                    self.assertEqual([d["sides"][s]["button"] for s in ("left","right")],["off","momentary"])
+                    self.assertEqual(path.read_bytes(),before)
+
     def setUp(self):
         self.config = {s: fixture(s) for s in ("left", "right")}
         self.ports = {self.config[s]["port"]: f"/dev/ttyUSB{i}" for i, s in enumerate(self.config)}
@@ -42,6 +58,37 @@ class TestPlan(unittest.TestCase):
 
     def plan(self, side="auto"):
         return adaptation.plan(self.config, self.ports, self.cans, side)
+
+    def test_failed_recovery_and_next_launch_do_not_rewrite_modes(self):
+        import equipment
+        self.config["left"]["button"] = "latching"
+        self.config["left"]["verified"] = digest(self.config["left"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root/"hd.json"
+            path.write_text(json.dumps(self.config))
+            before = path.read_bytes()
+            with (patch.object(evt, "CONFIG", path),
+                  patch.object(evt, "STATE", root),
+                  patch.object(evt, "STATUS", root/"status.json"),
+                  patch.object(equipment, "STATUS", root/"status.json"),
+                  patch.object(evt.os, "geteuid", return_value=1000),
+                  patch.object(evt, "check_shutdown"),
+                  patch.object(evt, "inventory", return_value=(self.ports, self.cans)),
+                  patch.object(evt, "restore_links") as links,
+                  patch.object(evt, "start", side_effect=[RuntimeError("mock input gap"), None]) as start,
+                  patch("builtins.print"),
+                  patch("sys.argv", ["evt.py", "adapt", "--run", "--recover"])):
+                with self.assertRaisesRegex(RuntimeError, "mock input gap"):
+                    evt.main()
+                self.assertEqual(path.read_bytes(), before)
+                evt.main()
+                self.assertEqual(links.call_count, 2)
+                self.assertEqual(start.call_count, 2)
+                for call in start.call_args_list:
+                    self.assertEqual([call.args[1][s]["button"] for s in ("left","right")],
+                                     ["latching", "momentary"])
+                self.assertEqual(path.read_bytes(), before)
 
     def test_adapter_reenumeration_and_grip_curves(self):
         result = self.plan()

@@ -2,11 +2,11 @@
 
 A 6+1 DoF leader arm for single- and dual-arm teleoperation. Read the leader from Python, explore wiring faults in the browser, or run the local YAM console on Ubuntu.
 
-[**3D product guide**](https://evolutiontech-innovation.github.io/et-102m/) · [Ubuntu download](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc18-ubuntu1/et102m-ubuntu-amd64.deb) · [Release notes](RELEASE.md) · [中文](#中文)
+[**3D product guide**](https://evolutiontech-innovation.github.io/et-102m/) · [Ubuntu download](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc24-ubuntu2/et102m-ubuntu-amd64.deb) · [Release notes](RELEASE.md) · [中文](#中文)
 
 > **Fall hazard.** Stop now removes torque without returning. Use Return and stop only with a clear path and mechanical support at the starting pose. Faults may also remove torque. RC12 guided trial has no automatic return.
 >
-> **RC18 is a prerelease for supervised evaluation.** The six-axis command cap now reaches 1.6 rad/s under close tracking. Begin with small movements. Physical validation of this build is pending. Field commissioning is still required. The public demo uses example data and cannot move a robot.
+> **RC24 is a prerelease for supervised evaluation.** The six-axis command cap now reaches 1.6 rad/s under close tracking. Begin with small movements. Physical validation of this build is pending. Field commissioning is still required. The public demo uses example data and cannot move a robot.
 
 ![English-language YAM console with simulated feedback](docs/media/console-en.png)
 
@@ -25,13 +25,13 @@ A 6+1 DoF leader arm for single- and dual-arm teleoperation. Read the leader fro
 
 Use native Ubuntu Desktop 22.04 or 24.04 on Intel or AMD x86-64. Both use the same package. Each standard YAM v1 needs a linear DM4310 gripper and its own USB-CAN adapter with a unique serial number. YAM Pro, Ultra and other gripper types are outside this release.
 
-Download [et102m-ubuntu-amd64.deb](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc18-ubuntu1/et102m-ubuntu-amd64.deb) and [SHA256SUMS](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc18-ubuntu1/SHA256SUMS) into one folder. Open a terminal there and run the following. Internet access is needed for system dependencies.
+Download [et102m-ubuntu-amd64.deb](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc24-ubuntu2/et102m-ubuntu-amd64.deb) and [SHA256SUMS](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc24-ubuntu2/SHA256SUMS) into one folder. Open a terminal there and run the following. Internet access is needed for system dependencies.
 
 ```bash
 sha256sum -c SHA256SUMS && sudo apt install ./et102m-ubuntu-amd64.deb
 ```
 
-RC18 has an integrity checksum and no publisher signature. Open **ET-102M** from Applications. The console runs on the same computer. No GitHub account, activation code or recurring online check is required.
+RC24 has an integrity checksum and no publisher signature. Open **ET-102M** from Applications. The console runs on the same computer. No GitHub account, activation code or recurring online check is required.
 
 ## First session
 
@@ -51,4 +51,4 @@ ET-102M HD 主臂提供[只读 Python SDK](sdk/)、[本机遥操程序](console/
 
 新配对默认选中**自锁式**。松手后信号回落时选**瞬时式**，没有悬停按钮选**未安装**。已配对的左右侧各自沿用原设置。
 
-**RC18 是预发布版，实机验收待完成。** 跟随指令上限已提高至 1.6 rad/s。 请由受训人员在现场完成逐侧配对和试动。检查主臂时可间隔 2 秒短按两次，按侧核对悬停按钮类型。试动和日常遥操使用相同行程与速度，请从小幅动作开始。使能时夹爪会全程开合。关闭网页不会停机，结束操作请在控制台停机并现场确认。自研软件按 Apache-2.0 开源，商标、图形与主臂展示模型单独保留权利，第三方组件沿用各自许可。
+**RC24 是预发布版，实机验收待完成。** 跟随指令上限已提高至 1.6 rad/s。 请由受训人员在现场完成逐侧配对和试动。检查主臂时可间隔 2 秒短按两次，按侧核对悬停按钮类型。试动和日常遥操使用相同行程与速度，请从小幅动作开始。使能时夹爪会全程开合。关闭网页不会停机，结束操作请在控制台停机并现场确认。自研软件按 Apache-2.0 开源，商标、图形与主臂展示模型单独保留权利，第三方组件沿用各自许可。

@@ -814,17 +814,27 @@ def detect_gripper_limits(
 
     from i2rt.motor_drivers.dm_driver import startup_guard
 
-    from mapping import folded_ok
+    from mapping import check_yam_start
     reference = getattr(motor_chain, "folded_reference_rad", [0] * 6)
 
     def check_folded():
         snapshot = motor_chain.get_feedback_snapshot()
-        if not motor_chain.running or not 0 <= time.monotonic_ns()-snapshot["monotonic_ns"] < 100_000_000:
-            raise RuntimeError("YAM CAN feedback lost during gripper check")
+        if not motor_chain.running:
+            raise RuntimeError("YAM CAN worker stopped / 夹爪校准时 CAN 线程停止")
+        age = time.monotonic_ns()-snapshot["monotonic_ns"]
+        if not 0 <= age < 100_000_000:
+            raise RuntimeError(f"YAM CAN feedback expired / 校准反馈超时 {age/1e6:.1f} ms")
         states = snapshot["motor_states"]
-        if len(states) != 7 or not folded_ok([m.pos for m in states[:6]], reference):
-            raise RuntimeError("Support YAM at the folded pose throughout gripper travel.")
-        return states[gripper_index].pos
+        if len(states) != 7:
+            raise RuntimeError(f"YAM incomplete feedback / 校准回包不全 {len(states)}/7")
+        positions_now = [m.pos for m in states]
+        if not np.isfinite(positions_now).all():
+            raise RuntimeError("YAM invalid angle / 校准角度无效")
+        try:
+            check_yam_start(positions_now[:6], reference)
+        except ValueError as exc:
+            raise RuntimeError(f"{exc} · gripper calibration / 夹爪校准") from exc
+        return positions_now[gripper_index]
 
     positions.append(check_folded())
     # Keep six supported axes at zero calibration torque. No inferred load

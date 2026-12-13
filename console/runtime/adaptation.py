@@ -22,7 +22,7 @@ def _blank():
         can_present=False,
         channel=None,
         verified=False,
-        button=None,
+        button="latching",  # New-side preference only. Still unpaired and unverified.
         grip_deg=[],
         grip_target=[],
         issues=[],
@@ -75,6 +75,7 @@ def plan(config, ports, cans, side="auto"):
             continue
         cfg = config[key]
         rec["paired"] = True
+        rec["button"] = None
         if not isinstance(cfg, dict):
             problems.append("Invalid pairing. Repeat pair and trial.")
             continue

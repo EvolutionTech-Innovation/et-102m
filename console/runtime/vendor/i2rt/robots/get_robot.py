@@ -178,7 +178,7 @@ def get_yam_robot(
             config) during gravity compensation. Defaults to False. Only affects real hardware; ignored
             in sim mode (SimRobot has no friction feedforward).
     """
-    from mapping import FOLD_CAP_DEG, PAIR_TOLERANCE_DEG, folded_ok, vector
+    from mapping import FOLD_CAP_DEG, check_yam_start, vector
     reference = vector([0] * 6 if folded_reference_rad is None else folded_reference_rad, 6)
     if max(map(abs, reference)) > np.deg2rad(FOLD_CAP_DEG):
         raise ValueError("Invalid folded YAM reference")
@@ -303,13 +303,10 @@ def get_yam_robot(
     motor = temps.index(peak) // 2 + 1
     if peak >= 50:
         raise RuntimeError(f"YAM temperature / 电机温度 ID {motor} {peak:.0f}°C. Allow cooling before retry.")
-    if not folded_ok(folded, reference):
-        detail = ", ".join(
-            f"J{i} {np.rad2deg(a):+.2f}° (Δ{np.rad2deg(a-b):+.2f}°)"
-            for i, (a, b) in enumerate(zip(folded, reference), 1)
-            if abs(a-b) > np.deg2rad(PAIR_TOLERANCE_DEG) or abs(a) > np.deg2rad(FOLD_CAP_DEG)
-        )
-        raise RuntimeError(f"YAM folded pose / 回折姿态 {detail}. Peak ID {motor} {peak:.0f}°C.")
+    try:
+        check_yam_start(folded, reference)
+    except ValueError as exc:
+        raise RuntimeError(f"{exc} · before gripper travel / 夹爪启动前") from exc
     # Start the control thread with corrected offsets.
     motor_chain.start_thread()
     logging.info(f"YAM initial motor_states: {motor_chain.read_states()}")

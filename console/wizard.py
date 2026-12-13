@@ -131,7 +131,8 @@ def _shape(body, *keys):
 def _arguments(body):
     action, side = body.get("action"), body.get("side")
     if action == "pair" and side in SIDES:
-        _shape(body, "side", "port", "serial", "button")
+        change = body.get("change_button") == "yes"
+        _shape(body, "side", "port", "serial", "button", *(["change_button"] if change else []))
         if body["button"] not in BUTTONS:
             raise WizardError("Choose the fitted lock board type.")
         found = _devices()
@@ -148,7 +149,7 @@ def _arguments(body):
             body["serial"],
             "--button",
             body["button"],
-        ]
+        ] + (["--change-button"] if change else [])
     if action == "trial" and side in SIDES:
         keys = ["side"]
         args = ["trial", "--side", side]
@@ -240,6 +241,8 @@ class Wizard:
         self.alignment = None
         self.waiting = []
         self.pair_retry = None
+        self.leader_shift = {}
+        self.shift_until = None
         self.lines = deque(maxlen=55)
         self.tail = ""
 
@@ -267,6 +270,10 @@ class Wizard:
                 active=self.active,
                 prompt=dict(self.prompt) if self.prompt else None,
                 alignment=self.alignment,
+                leader_shift=(dict(self.leader_shift) if (
+                    (self.shift_until is None and self.state in ("working", "error")) or
+                    (self.state == "running" and self.shift_until and _clock() < self.shift_until)
+                ) else {}),
                 lines=list(self.lines),
                 error=self.error,
                 started=self.started,
@@ -280,7 +287,7 @@ class Wizard:
             if self.closing:
                 raise WizardError("Local service is shutting down.")
             action = body["action"]
-            if action in ("park", "resume"):
+            if action in ("park", "resume", "unlock"):
                 self._motion(body)
                 return self.status()
             if action in ("answer", "stop", "cancel"):
@@ -348,7 +355,7 @@ class Wizard:
         if key == "enable":
             self.enabled = True
 
-    def _fresh(self, state):
+    def _fresh(self, state, operation=None):
         path = LOCK.parent / "hd-status.json"
         try:
             if path.stat().st_size > 131072:
@@ -359,7 +366,11 @@ class Wizard:
                 if not isinstance(sides, dict) or set(sides) != {self.side}:
                     return False
                 row = sides[self.side]
-                if row.get("state") != state or row.get("button") not in ("off", "unlocked"):
+                if state == "paused" and (operation not in ("park","unlock") or row.get("trial_action") != operation
+                                          or row.get("trial_reason") != "ready"):
+                    return False
+                valid_buttons = ("locked",) if operation=="unlock" else ("off","unlocked")
+                if row.get("state") != state or row.get("button") not in valid_buttons:
                     return False
             if state == "return_wait":
                 sides = data.get("sides", {})
@@ -374,24 +385,31 @@ class Wizard:
         except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
             return False
 
+    def _expected(self, action):
+        if self.action == "trial" and self.state == "paused":
+            return "paused"
+        return ("return_wait" if self.return_wait else "running") if action == "park" else "paused"
+
     def _motion(self, body):
         _shape(body, "id", "nonce", "value")
         action = body["action"]
-        expected = ("return_wait" if self.return_wait else "running") if action == "park" else "paused"
+        expected = self._expected(action)
         if (not self.active or self.state != expected or self.stopping or self.cancelled
-                or (self.action not in ("run", "restart") and not (self.action == "trial" and action == "park" and self.side in SIDES))
+                or (action=="unlock" and (self.action!="trial" or self.state!="paused"))
+                or (self.action not in ("run", "restart") and not (self.action == "trial" and action in ("park","unlock") and self.side in SIDES))
                 or not self.enabled or self.prompt
                 or body["id"] != self.id or self.child is None or self.child.poll() is not None
                 or not self.control_nonce or self.control != action or self.pending
                 or body["nonce"] != self.control_nonce or body["value"] != action.upper()
-                or not self._fresh(expected)):
+                or not self._fresh(expected, action)):
             raise WizardError("Expired or unavailable operation. Check live feedback and confirm again.")
         # Only server-issued, single-use tokens go to the supervised local PTY.
         data = f"{action.upper()} {self.control_nonce}\n".encode("ascii")
         self.control = self.control_nonce = ""
         self.pending = action
         self.updated = time.time()
-        self.state = "parking" if action == "park" else "resuming"
+        if not (self.action=="trial" and self.state=="paused"):
+            self.state = "parking" if action == "park" else "resuming"
         try:
             if os.write(self.master, data) != len(data):
                 raise OSError("Partial console request")
@@ -401,6 +419,25 @@ class Wizard:
             raise WizardError(self.error) from exc
 
     def _protocol(self, part):
+        if part.startswith("ET_LEADER_SHIFT "):
+            if (not self.enabled or self.action not in ("trial", "run", "restart") or
+                    self.state != "working" or self.stopping or self.cancelled or self.closing):
+                return True
+            try:
+                rec = json.loads(part.split(" ", 1)[1])
+                side, joint, delta, phase = (rec[k] for k in ("side", "joint", "degrees", "phase"))
+                if (side not in SIDES or (self.side in SIDES and self.side != side) or
+                        type(joint) is not int or not 1 <= joint <= 6 or
+                        type(delta) not in (int, float) or not 1 <= delta <= 720 or
+                        phase not in ("moving", "steady")):
+                    return True
+            except (ValueError, KeyError, TypeError):
+                return True
+            prev = self.leader_shift.get(side)
+            if prev and prev["degrees"] > delta:
+                joint, delta = prev["joint"], prev["degrees"]
+            self.leader_shift[side] = dict(joint=joint, degrees=delta, phase=phase)
+            return True
         if part.startswith("ET_PAIR_RETRY ") and self.action == "pair":
             # Only the immediately preceding, empty-answer pose can repeat.
             # Never replay a response or rewind a save or enable confirmation.
@@ -446,23 +483,28 @@ class Wizard:
                 self.waiting.clear()
                 self.lines.append("Returned without accepting trial. 已回位，试动未验收。")
             return True
-        if not part.startswith(("ET_CONTROL ", "ET_PARK", "ET_RESUM", "ET_REJECT")):
+        if not part.startswith(("ET_TRIAL_RECHECK", "ET_CONTROL ", "ET_PARK", "ET_RESUM", "ET_REJECT")):
             return False
         if (self.stopping or self.cancelled or self.closing or not self.enabled
                 or self.action not in ("run", "restart", "trial")):
             return True
-        match = re.fullmatch(r"ET_CONTROL (park|resume) ([a-f0-9]{32})", part)
+        match = re.fullmatch(r"ET_CONTROL (park|resume|unlock) ([a-f0-9]{32})", part)
         if match:
             action, token = match.groups()
-            if self.action == "trial" and action != "park":
+            if action == "unlock" and (self.action != "trial" or self.state != "paused"):
+                return True
+            if self.action == "trial" and action not in ("park","unlock"):
                 return True
             if self.pending and self.pending == action:
                 # A changed offer supersedes a queued request that did not match.
                 self.pending = ""
-                self.state = ("return_wait" if self.return_wait else "running") if action == "park" else "paused"
-            expected = ("return_wait" if self.return_wait else "running") if action == "park" else "paused"
+                self.state = self._expected(action)
+            expected = self._expected(action)
             if not self.pending and self.state == expected:
                 self.control, self.control_nonce = action, token
+        elif (self.action == "trial" and self.state == "paused" and
+              (part == "ET_TRIAL_RECHECK" or self.pending and part == "ET_REJECTED " + self.pending)):
+            self.pending = self.control = self.control_nonce = ""
         elif self.pending and part == "ET_REJECTED " + self.pending:
             self.state = "paused" if self.pending == "resume" else ("return_wait" if self.return_wait else "running")
             self.pending = ""
@@ -475,6 +517,8 @@ class Wizard:
             self.state = "return_wait"
             self.lines.append("Return paused. Motors still enabled. 回位暂停，电机仍使能。")
         elif part == "ET_PARKING" and self.pending == "park":
+            if self.action == "trial" and self.state == "paused":
+                self.error = ""
             self.return_wait = False
             self.pending = ""
             self.state = "parking"
@@ -541,6 +585,8 @@ class Wizard:
             if clean.strip():
                 self.lines.append(clean)
             if part == FOLLOWING and not self.stopping and not self.error:
+                if self.shift_until is None:
+                    self.shift_until = _clock() + 6
                 self.state = "running"
             if part == PAUSE:
                 if not self.stopping:

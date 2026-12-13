@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the shared ET-102M RC18 Ubuntu package as an ordinary user. Never execute payload code."""
+"""Build the shared ET-102M RC24 Ubuntu package as an ordinary user. Never execute payload code."""
 from __future__ import annotations
 
 import argparse
@@ -248,7 +248,7 @@ def main():
     check(os.geteuid() != 0, "Build as a regular user, not root")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kit", required=True, type=Path)
-    parser.add_argument("--kit-sha256", required=True, help="Digest of this build's approved RC18 archive")
+    parser.add_argument("--kit-sha256", required=True, help="Digest of this build's approved RC24 archive")
     parser.add_argument("--launcher-dir", required=True, type=Path)
     parser.add_argument("--cache", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
@@ -256,7 +256,7 @@ def main():
     args = parser.parse_args()
     args.cache.mkdir(parents=True, exist_ok=True)
     check(re.fullmatch(r"[a-f0-9]{64}", args.kit_sha256), "Expected a lowercase SHA-256 digest")
-    # RC18 ships the complete YAM viewer. Adapt only the desktop help and virtual test fixture.
+    # RC24 ships the complete YAM viewer. Adapt only the desktop help and virtual test fixture.
     raw = unpack_kit(pinned(args.kit, args.kit_sha256))
     kit_files = desktop_files(raw)
     validate(kit_files)

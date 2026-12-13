@@ -6,7 +6,17 @@ import re
 import secrets
 import select
 
-from mapping import vector
+from mapping import ShortInputGap, vector
+
+
+def skip_delayed_control_step(elapsed_s: float) -> bool:
+    """A late step keeps the submitted target; it never disables the robot.
+
+    The caller waits for a future tick and rereads the real state before its
+    next movement. Ordinary control intervals use the unchanged mapping.
+    Nonfinite/backward intervals still reach the clock-validation boundary.
+    """
+    return math.isfinite(elapsed_s) and elapsed_s > .1
 
 
 class ActionToken:
@@ -30,7 +40,7 @@ class ActionToken:
             action = self.action
             self.offer(None)
             return action
-        rejected = re.fullmatch(r"(PARK|RESUME) [0-9a-f]{32}", line)
+        rejected = re.fullmatch(r"(PARK|RESUME|UNLOCK) [0-9a-f]{32}", line)
         if rejected:
             self.output("ET_REJECTED " + rejected.group(1).lower())
         return None
@@ -56,7 +66,9 @@ class ActionToken:
 class ParkTrajectory:
     """Return six follower axes to the observed engagement pose and hold the present jaw opening."""
 
-    POSITION_TOL = math.radians(1)
+    POSITION_TOL = math.radians(1)  # projection at XML stops, not measured arrival
+    ARRIVAL_TOL = math.radians(2)
+    JAW_TOL = 0.08
     TRACKING_TOL = math.radians(5)
     SETTLE = 0.25
 
@@ -79,6 +91,11 @@ class ParkTrajectory:
         )
         self.start = self.last = now
         self.progress = 0.0
+        # Same minimum return window as the production model-range session.
+        # An already-settled side continues holding while its peer returns.
+        self.timeout = max(15.0, self.duration + 4.0)
+        self.skipped = 0
+        self.wait_seq = None
         self.last_command = self.origin[:]
         self.settled_at = self.last_seq = None
 
@@ -92,10 +109,28 @@ class ParkTrajectory:
     def tick(self, actual, sequence, now):
         actual = vector(actual)
         dt = now - self.last
-        if not 0 <= dt < 0.1 or now - self.start > self.duration + 4.0:
-            raise RuntimeError("Return timed out; support the arm and verify shutdown")
+        if not 0 <= dt < ShortInputGap.WINDOW_S or now - self.start > self.timeout:
+            residual = [abs(math.degrees(a-b)) for a,b in zip(actual[:6], self.measured_goal)]
+            cause = "tick / 周期中断" if not 0 <= dt < ShortInputGap.WINDOW_S else "duration / 未稳定到位"
+            raise RuntimeError(
+                f"Return timed out; support the arm and verify shutdown ({cause}, "
+                f"dt={dt*1000:.1f}ms, elapsed={now-self.start:.2f}s, "
+                f"path={self.progress:.2f}/{self.duration:.2f}s, "
+                f"J{1+residual.index(max(residual))} error={max(residual):.3f} deg, "
+                f"grip error={abs(actual[6]-self.origin[6]):.4f})"
+            )
         self.check_tracking(actual, self.last_command)
         self.last = now
+        if skip_delayed_control_step(dt):
+            # Never replay the time debt or count a stall as measured settling.
+            self.skipped += 1
+            self.wait_seq = sequence
+            self.settled_at = None
+            return None, False
+        if self.wait_seq is not None:
+            if sequence <= self.wait_seq:
+                return None, False
+            self.wait_seq = None
         self.progress = min(self.duration, self.progress + min(0.04, dt))
         x = self.progress / self.duration
         u = x * x * (3.0 - 2.0 * x)
@@ -105,8 +140,8 @@ class ParkTrajectory:
         self.last_command = desired
         at_pose = (
             self.progress == self.duration
-            and all(abs(a - g) <= self.POSITION_TOL for a, g in zip(actual[:6], self.measured_goal))
-            and abs(actual[6] - self.origin[6]) <= 0.06
+            and all(abs(a - g) <= self.ARRIVAL_TOL for a, g in zip(actual[:6], self.measured_goal))
+            and abs(actual[6] - self.origin[6]) <= self.JAW_TOL
         )
         if not at_pose:
             self.settled_at = None

@@ -16,6 +16,8 @@ from equipment import (
     ROOT,
     STATE,
     STOP,
+    ArmSettling,
+    check_stable_window,
     UnsteadyCapture,
     YAMFeedbackUnavailable,
     aligned,
@@ -30,7 +32,7 @@ from equipment import (
     stable,
 )
 from leader import Gap, Leader, level, status
-from mapping import DAILY_ENTRY_DEG, FOLD_CAP_DEG, PAIR_TOLERANCE_DEG, follower_reference
+from mapping import DAILY_ENTRY_DEG, FOLD_CAP_DEG, PAIR_TOLERANCE_DEG, YAM_START_DEG, follower_reference
 from mapping import ChangedDuringGap, FollowerTarget, ResumeCheck, pose_rows, vector
 from motion import ActionToken, ParkTrajectory
 from commissioning import TrialEvidence, confirmed
@@ -194,32 +196,200 @@ class ReturnGuard:
         return False
 
 
+class TrialReturnCheck:
+    """Stationary, read-only checkpoint after input loss. Never resume following."""
+
+    def __init__(self, motion):
+        self.motion = motion
+        self.last = None
+        self.count = 0
+        self.start = 0
+        self.offer = None
+        self.generation = 0
+
+    def invalidate(self):
+        self.generation += 1
+        self.motion.trial_epoch.value = self.generation
+        self.last = self.offer = None
+        self.count = 0
+
+    def observe(self, leader, previous, st, actual):
+        st.update(state="paused", trial_action="", ready_before_return=False, parked=False)
+        try:
+            sample = leader.read()
+        except Gap:
+            st["trial_reason"] = "feedback"
+            st["button"] = "missing" if 7 in st.get("missing", []) else "unknown"
+            self.invalidate()
+            return
+        actual = actual()
+        raw = sample["button_raw"]
+        if (raw is None) != (previous["button_raw"] is None):
+            raise RuntimeError("Leader button identity changed during trial pause")
+        held = leader.goal is not None or leader.decoder.locked
+        high = raw is not None and level(raw) == 180
+        st["button"] = "off" if raw is None else "locked" if held else "unknown" if high else "unlocked"
+        st["trial_reason"] = "steady"
+        if high:
+            self.invalidate()
+            st["trial_reason"] = "button"
+            return
+        if held and raw is None:
+            raise RuntimeError("Invalid lock state")
+        try:
+            ParkTrajectory.check_tracking(actual, st["command"])
+        except RuntimeError:
+            self.invalidate()
+            st["trial_reason"] = "tracking"
+            return
+        current = (sample["source_id"], sample["timestamp_ns"], st["yam"]["sequence"])
+        if not (0 <= time.time_ns() - current[1] < 100_000_000 and
+                0 <= time.monotonic_ns() - st["yam"]["monotonic_ns"] < 100_000_000):
+            self.invalidate()
+            st["trial_reason"] = "feedback"
+            return
+        if self.last and (not all(a>b for a,b in zip(current,self.last))
+                          or current[1]-self.last[1] >= 100_000_000):
+            self.invalidate()
+        angles = vector(sample["angles_deg"])
+        if self.last and any(abs(x-y)>2 for x,y in zip(angles, self.anchor)):
+            self.invalidate()
+        if self.last is None:
+            self.start = current[1]
+            self.anchor = angles
+        self.last = current
+        self.count += 1
+        if self.count >= 3 and current[1]-self.start >= 200_000_000:
+            action = "unlock" if held else "park"
+            if self.offer != action:
+                self.generation += 1
+                self.motion.trial_epoch.value = self.generation
+                self.offer = action
+            st.update(trial_reason="ready", trial_action=action, trial_epoch=self.generation)
+
+    def requested(self):
+        if not self.offer:
+            return False
+        value = self.generation if self.offer == "park" else -self.generation
+        return self.motion.trial_request.value == value
+
+    def confirm(self, leader, previous, st, actual, verify, stopping):
+        if not self.requested() or stopping():
+            return False
+        verify()
+        # A second independent observation after confirmation. No stale offer
+        # can turn a release into a return or carry across another interruption.
+        self.observe(leader, previous, st, actual)
+        if not self.requested() or stopping():
+            self.invalidate()
+            st["trial_action"] = ""
+            return False
+        action = self.offer
+        st["trial_action"] = ""
+        if action == "unlock":
+            self.invalidate()
+            leader.release()
+            leader.decoder.locked = False
+            st.update(button="unlocked", trial_reason="steady")
+            return False
+        return True
+
+
 def resume_veto(motion):
     return motion and motion.resume.value and motion.veto.value == motion.resume.value
 
 
+def observe_grip(st, previous, angle, command, feedback, now):
+    """Retain the largest consecutive closing command, paired with pre-command feedback."""
+    if previous is not None:
+        prev_angle, prev_q, prev_actual, prev_time = previous
+        drop = prev_q - command
+        if drop > st.get("jaw_peak", {}).get("drop", 0):
+            st["jaw_peak"] = dict(drop=drop, angle_deg=[prev_angle, angle],
+                                  command=[prev_q, command], feedback_before=[prev_actual, feedback],
+                                  interval_ms=round((now - prev_time)*1000, 2), sample=st.get("samples"))
+    return angle, command, feedback, now
+
+
+class StartupWatch:
+    """Observe only existing startup reads. Never change a sample or a control decision."""
+
+    def __init__(self, leader, side, reference):
+        self.leader = leader
+        self.side = side
+        self.lo, self.hi = list(reference), list(reference)
+        self.peak, self.joint = 0.0, 0
+        self.reported = 0.0
+        self.pending = False
+
+    @property
+    def stats(self):
+        return self.leader.stats
+
+    def _emit(self, phase):
+        event = dict(side=self.side, joint=self.joint, degrees=round(self.peak, 3), phase=phase)
+        log("ET_LEADER_SHIFT " + json.dumps(event, separators=(",", ":")), flush=True)
+        self.reported = self.peak
+
+    def read(self):
+        row = self.leader.read()
+        # Include the pose displayed before ENABLE and all six joints, not the handle.
+        changed = False
+        for i, angle in enumerate(row["angles_deg"][:6]):
+            self.lo[i] = min(self.lo[i], angle)
+            self.hi[i] = max(self.hi[i], angle)
+            span = self.hi[i] - self.lo[i]
+            if span > self.peak:
+                self.peak, self.joint = span, i + 1
+                changed = True
+        if self.peak > 1.0 and changed and (not self.reported or self.peak >= self.reported + 0.5):
+            self.pending = True
+            self._emit("moving")
+        return row
+
+    def steady(self):
+        if self.pending:
+            self._emit("steady")
+            self.pending = False
+
+
 def startup_capture(leader, stopping, *, first=False, monitor=None):
-    """Retry transient missing frames only. Never accept a cached or moving input."""
+    """Let brief leader motion settle within the original startup retry window."""
     end = time.monotonic() + 0.5
-    retry = False
+    gap = movement = window = None
     while True:
         if stopping():
             raise RuntimeError("Cancelled during alignment")
         if monitor:
             monitor()
+        if (gap or movement) and time.monotonic() >= end:
+            raise gap or movement
         try:
-            sample = leader.read() if first and not retry else stable(leader)
-        except Gap:
-            retry = True
-            if time.monotonic() >= end:
-                raise
+            if window is not None:
+                fresh = leader.read()
+                if (fresh["source_id"] <= window[-1]["source_id"] or
+                        fresh["timestamp_ns"] <= window[-1]["timestamp_ns"]):
+                    raise ValueError("Startup readings are not advancing")
+                sample = check_stable_window(window[1:] + [fresh])
+            else:
+                sample = leader.read() if first and not gap else stable(leader)
+        except ArmSettling as exc:
+            movement = exc
+            window = exc.rows
             continue
-        if retry:
-            if time.monotonic() >= end:
-                raise Gap([])
-            leader.stats["startup_recoveries"] = leader.stats.get("startup_recoveries", 0) + 1
+        except Gap as exc:
+            gap = exc
+            # Never combine a partial pre-gap window with post-gap readings.
+            window = None
+            continue
         if stopping():
             raise RuntimeError("Cancelled during alignment")
+        if (gap or movement) and time.monotonic() >= end:
+            raise gap or movement
+        if gap:
+            leader.stats["startup_recoveries"] = leader.stats.get("startup_recoveries",0) + 1
+        if movement:
+            leader.stats["startup_settled"] = leader.stats.get("startup_settled",0) + 1
         return sample
 
 
@@ -256,13 +426,15 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
             # A new measurement cannot stack a second tolerance on top of the first.
             aligned(original, sample, DAILY_ENTRY_DEG)
 
+        watch.steady()
+
     def guard():
         if stopping() or STOP.exists():
             raise RuntimeError("Cancelled during YAM startup")
         if not powered.is_set():
             if identity(cfg)[1] != channel:
                 raise RuntimeError("CAN identity changed before enable")
-            check_start(startup_capture(leader, stopping))
+            check_start(startup_capture(watch, stopping))
             if stopping() or STOP.exists():
                 raise RuntimeError("Start cancelled")
             powered.set()
@@ -283,15 +455,16 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
             raise RuntimeError("CAN identity changed")
         ready_can(channel)
         leader = Leader(cfg["port"], cfg["button"])
+        watch = StartupWatch(leader, side, cfg["reference_deg"])
         st = leader.stats
-        check_start(startup_capture(leader, stopping))
+        check_start(startup_capture(watch, stopping))
         st.update(state="calibrating", tested=[], lock_cycles=0, parked=False)
         pipe.send(st)
         robot = get_yam_robot(channel=channel, zero_gravity_mode=False, enable_auto_recovery=False,
                               folded_reference_rad=matrix.follower_reference)
         seed = read_yam(robot, st)
-        control = FollowerTarget(matrix, seed)
-        check_start(startup_capture(leader, stopping, monitor=lambda: read_yam(robot, st)))
+        control = FollowerTarget(matrix, seed, button_mode=leader.mode)
+        check_start(startup_capture(watch, stopping, monitor=lambda: read_yam(robot, st)))
         ready.set()
         while not stopping() and not run.wait(0.02):
             read_yam(robot, st)
@@ -299,6 +472,7 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
         motion = getattr(pause, "motion", None)
         path = None
         park_guard = None
+        trial_check = None
         checker = None
         request_seen = released = 0
 
@@ -310,9 +484,12 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
 
         due = 0.0
         last_grip = None
+        prev_jaw = None
         evidence = TrialEvidence(matrix) if trial else None
         while not stopping():
             actual = read_yam(robot, st)
+            if pause.is_set() or control.gap is not None or (motion and motion.park.is_set()):
+                prev_jaw = None
             if motion and motion.park.is_set():
                 if pause.is_set() or control.gap is not None or control.last is None:
                     raise RuntimeError(
@@ -320,7 +497,7 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
                     )
                 if park_guard is None:
                     if trial:
-                        st["ready_before_return"] = confirmed(st, cfg["button"])
+                        st["ready_before_return"] = trial_check is None and confirmed(st, cfg["button"])
                     park_guard = ReturnGuard(motion, side)
                 if not park_guard.check(leader, control.last, st, actual):
                     path = None
@@ -334,10 +511,26 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
                     if path is None:
                         path = ParkTrajectory(matrix, entry, actual, st["command"], now)
                     q, arrived = path.tick(actual, st["yam"]["sequence"], now)
-                    if not stopping() and not pause.is_set() and not return_blocked(motion):
+                    st["return_skipped"] = path.skipped
+                    if q is None:
+                        st.update(state="parking", at_entry=False, return_ready=False)
+                    elif not stopping() and not pause.is_set() and not return_blocked(motion):
                         robot.command_joint_pos(np.asarray(q, dtype=float))
                         st.update(state="parking", command=q, at_entry=arrived,
                                   return_epoch=park_guard.epoch, return_ready=False)
+            elif trial and motion and pause.is_set() and control.last and "command" in st:
+                if trial_check is None:
+                    trial_check = TrialReturnCheck(motion)
+                    st["pause_cause"] = st.get("error", "")
+                trial_check.observe(leader, control.last, st, lambda: read_yam(robot, st))
+                if trial_check.confirm(leader, control.last, st, lambda: read_yam(robot, st),
+                                       verify_identity, stopping):
+                    # Single worker only. Go directly to the existing monitored
+                    # return path, never through a following tick or an approval.
+                    control.gap = None
+                    st.update(state="parking", ready_before_return=False)
+                    pause.clear()
+                    motion.park.set()
             elif motion and not trial and (
                 pause.is_set()
                 or checker is not None
@@ -400,7 +593,7 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
             else:
                 try:
                     sample = (leader.read() if control.last else
-                              startup_capture(leader, stopping,
+                              startup_capture(watch, stopping,
                                               monitor=lambda: read_yam(robot, st)))
                     if not control.last:
                         check_start(sample)
@@ -422,6 +615,10 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
                     ):
                         continue
                     recovering = control.gap is not None
+                    switch_recheck = recovering and control.gap.button_only and leader.mode == "latching"
+                    if switch_recheck:
+                        # The serial read may have taken an entire receive timeout.
+                        actual = read_yam(robot, st)
                     q = control.step(sample, leader.apply_button, time.monotonic(), feedback=st["yam"])
                     if (
                         q is not None
@@ -444,9 +641,16 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
                         robot.command_joint_pos(np.asarray(q, dtype=float))
                         if recovering:
                             st["recovered"] = st.get("recovered", 0) + 1
+                            if switch_recheck:
+                                st["switch_recovered"] = st.get("switch_recovered", 0) + 1
                         st.update(state="running", limited_axes=control.limited, command=q,
                                   lag_deg=control.lag_deg, jaw_request=control.jaw_request,
                                   rate_rad_s=round(control.rate, 3))
+                        if control.closing or recovering:
+                            prev_jaw = None
+                        else:
+                            prev_jaw = observe_grip(st, prev_jaw, sample["angles_deg"][6],
+                                                    q[6], actual[6], control.t)
                         if evidence:
                             evidence.observe(
                                 sample, q, actual, st["yam"]["sequence"], leader.decoder.locked
@@ -512,7 +716,7 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
 def inspect_fold(cfg, channel, *, learn=False, daily=False):
     """Sample disabled motors only. Never learn on a daily start or on resume."""
     learning = learn and "follower_reference_deg" not in cfg
-    tolerance = FOLD_CAP_DEG if learning else DAILY_ENTRY_DEG if daily else PAIR_TOLERANCE_DEG
+    tolerance = FOLD_CAP_DEG if learning else YAM_START_DEG if daily else PAIR_TOLERANCE_DEG
     target = follower_reference(cfg)
     history = []
     for _ in range(3):
@@ -580,7 +784,7 @@ def align_start(cfg, leader, channel, *, trial):
                 print("ET_ALIGN " + json.dumps(dict(rows=rows, close=grip, side=cfg.get("side"))), flush=True)
             else:
                 try:
-                    ref, rows, peak = inspect_fold(cfg, channel, learn=trial, daily=not trial)
+                    ref, rows, peak = inspect_fold(cfg, channel, learn=trial, daily=True)
                 except UnsteadyCapture as exc:
                     last_error = exc
                     print("ET_ALIGN_WAIT follower_steady", flush=True)
@@ -613,11 +817,16 @@ def align_start(cfg, leader, channel, *, trial):
     raise RuntimeError(f"Start alignment timed out. {last_error}")
 
 
-def require_fold(cfg, channel):
-    ref, rows, peak = inspect_fold(cfg, channel)
+def require_fold(cfg, channel, *, session_origin=False):
+    # Last disabled measurement before motor enable. Never learn from powered drift.
+    ref, rows, peak = inspect_fold(cfg, channel, daily=session_origin)
+    if peak >= 50:
+        raise RuntimeError(f"YAM temperature / 电机温度 {peak}°C. Allow cooling before retry.")
     if ref is None:
-        axes = ", ".join(f"J{i + 1} {r['delta']:+.2f}°" for i, r in enumerate(rows) if r["outside"])
-        raise RuntimeError(f"Check folded YAM alignment ({axes or 'aligned'}) and temperature ({peak}°C).")
+        axes = ", ".join(f"J{i+1} {r['actual']:+.2f}° (Δ{r['delta']:+.2f}°)"
+                         for i, r in enumerate(rows) if r["outside"])
+        raise RuntimeError(f"YAM folded pose / 回折姿态 {axes}.")
+    return ref
 
 
 def start(mode, selected, config, *, expected_channels=None, recalibrate=False):
@@ -653,7 +862,7 @@ def start(mode, selected, config, *, expected_channels=None, recalibrate=False):
         log(
             "Confirm the displayed pairs. Park and support both arms, clear travel, keep E-stop in reach."
         )
-        log("RC18 adaptive following up to 1.6 rad/s. Keep still until FOLLOWING. Start with small movements.")
+        log("RC24 adaptive following up to 1.6 rad/s. Keep still until FOLLOWING. Start with small movements.")
         # Load the shutdown driver before enable so a missing dependency or
         # slow first import cannot block shutdown after physical motion.
         from i2rt.motor_drivers import dm_driver
@@ -667,11 +876,21 @@ def start(mode, selected, config, *, expected_channels=None, recalibrate=False):
             if identity(cfg)[1] != channels[side]:
                 raise RuntimeError("CAN identity changed after preflight")
             with contextlib.closing(Leader(cfg["port"], cfg["button"])) as leader:
-                current = startup_capture(leader, STOP.exists)
+                watch = StartupWatch(leader, side, pending[side]["reference_deg"])
+                current = startup_capture(watch, STOP.exists)
                 aligned(pending[side], current, DAILY_ENTRY_DEG)
                 if not trial:
                     aligned(cfg, current, DAILY_ENTRY_DEG)
-            require_fold(pending[side], channels[side])
+                watch.steady()
+            ref = require_fold(pending[side], channels[side], session_origin=True)
+            if not recalibrate and "follower_reference_deg" in cfg:
+                for j,(x,old) in enumerate(zip(ref, follower_reference(cfg)), 1):
+                    if abs(x-old) > YAM_START_DEG:
+                        raise RuntimeError(f"YAM folded pose / 回折姿态 J{j} {x:+.2f}° (Δ{x-old:+.2f}°)")
+            # Only this session's private candidate is touched. The normal
+            # witness and PASS checks still own any change to disk.
+            pending[side]["follower_reference_deg"] = ref
+            log("YAM pre-enable origin", side, [round(x, 2) for x in ref], flush=True)
         if trial:
             for side, cfg in selected.items():
                 original = config[side]
@@ -704,6 +923,8 @@ def supervise(mode, selected, channels, trial, config, *, previews=None):
         commands = ActionToken(lambda message: log(message, flush=True))
         motion = SimpleNamespace(
             park=Flag(ctx),
+            trial_epoch=ctx.RawValue("I", 0),
+            trial_request=ctx.RawValue("i", 0),
             interrupts={s: ctx.RawValue("I", 0) for s in selected},
             ack={s: ctx.RawValue("I", 0) for s in selected},
             resume=ctx.RawValue("I", 0),
@@ -712,6 +933,7 @@ def supervise(mode, selected, channels, trial, config, *, previews=None):
             veto=ctx.RawValue("I", 0),
         )
         pause.motion = motion
+    trial_offer = trial_sent = 0
     next_resume = 0
     resume_deadline = 0.0
     completed_park = False
@@ -790,9 +1012,16 @@ def supervise(mode, selected, channels, trial, config, *, previews=None):
                 )
                 paused = True
             if commands:
+                if trial_sent and motion.trial_epoch.value != abs(trial_sent):
+                    log("ET_TRIAL_RECHECK", flush=True)
+                    trial_sent = 0
                 tracking = run.is_set() and all(s["state"] == "running" for s in stats.values())
                 offer = None
                 if motion.park.is_set():
+                    if trial_sent:
+                        paused = False
+                        trial_sent = 0
+                        log("ET_PARKING", flush=True)
                     if pause.is_set():
                         raise RuntimeError("Return interrupted by an input fault")
                     epoch = return_epoch(motion)
@@ -845,6 +1074,16 @@ def supervise(mode, selected, channels, trial, config, *, previews=None):
                         paused = False
                         log("ET_RESUMED", flush=True)
                 elif pause.is_set():
+                    if trial and len(stats) == 1:
+                        row = next(iter(stats.values()))
+                        epoch = motion.trial_epoch.value
+                        if trial_offer != epoch:
+                            commands.offer(None)
+                            trial_offer = epoch
+                        if (not trial_sent and epoch and row.get("trial_epoch") == epoch
+                                and row["state"] == "paused" and row.get("trial_action") in ("park","unlock")
+                                and 0 <= time.monotonic_ns()-row["yam"]["monotonic_ns"] < 300_000_000):
+                            offer = row["trial_action"]
                     if not trial and announced and all(
                         s["state"] == "paused" and s.get("resume_aligned") for s in stats.values()
                     ):
@@ -857,7 +1096,14 @@ def supervise(mode, selected, channels, trial, config, *, previews=None):
                     offer = "park"
                 commands.offer(offer)
                 action = commands.poll(sys.stdin.fileno())
-                if (
+                if (trial and action in ("unlock", "park") and pause.is_set()
+                        and not motion.park.is_set() and not stop.is_set() and not STOP.exists()):
+                    if offer == action and trial_offer and trial_offer == motion.trial_epoch.value:
+                        trial_sent = trial_offer if action == "park" else -trial_offer
+                        motion.trial_request.value = trial_sent
+                    else:
+                        log("ET_TRIAL_RECHECK", flush=True)
+                elif (
                     action == "park"
                     and not pause.is_set()
                     and not stop.is_set()

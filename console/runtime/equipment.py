@@ -145,12 +145,30 @@ def stable(leader, *, pairing=False):
                 angles = [median(col) for col in columns[:6]] + [columns[6][-1]]
                 return dict(angles_deg=angles, button_raw=arr[-1]["button_raw"])
         raise UnsteadyCapture(f"Hold ID {i} steady and repeat this step.|请稳住 ID {i}，重采本步。")
-    arr = [leader.read() for _ in range(18)]
-    for i, values in enumerate(zip(*(v["angles_deg"] for v in arr))):
-        if max(values) - min(values) > 1:
-            raise UnsteadyCapture(f"ID {i} moved during capture. Repeat with a steady hand.")
+    return check_stable_window([leader.read() for _ in range(18)])
+
+
+class ArmSettling(UnsteadyCapture):
+    """Only a moving arm, never a handle or lock fault, can use a sliding retry."""
+
+    def __init__(self, axis, spread, rows):
+        self.rows = rows
+        super().__init__(f"Leader J{axis+1} still moving ({spread:.2f}°). "
+                         f"主臂 J{axis+1} 仍在移动，请稳住后重试。")
+
+
+def check_stable_window(arr):
+    if len(arr) != 18:
+        raise ValueError("Incomplete startup observation window")
     if any(a["button_raw"] is not None and abs(a["button_raw"] - 180) <= 5 for a in arr):
         raise UnsteadyCapture("Unlock ID 7 before capturing.")
+    columns = list(zip(*(vector(row["angles_deg"]) for row in arr)))
+    spans = [max(values)-min(values) for values in columns]
+    if spans[6] > 1:
+        raise UnsteadyCapture("ID 6 moved during capture. Keep the handle closed. 请合拢手柄。")
+    worst = max(range(6),key=spans.__getitem__)
+    if spans[worst] > 1:
+        raise ArmSettling(worst,spans[worst],arr)
     return arr[-1]
 
 
@@ -195,12 +213,31 @@ def disabled_yam_snapshot(channel):
     return position, temperature
 
 
+def pairing_button(config, side, requested=None, change=False):
+    """Resolve the mode under the hardware lock before opening the leader."""
+    if side not in SIDES or (requested is not None and requested not in MODES):
+        raise ValueError("Invalid side or hold button")
+    if change and requested is None:
+        raise ValueError("Specify --button when changing the hold switch")
+    if side not in config:
+        return requested if requested is not None else "latching"
+    saved = config[side].get("button")
+    if change:
+        return requested
+    if saved not in MODES:
+        raise ValueError("Invalid saved hold mode. Explicitly select the installed switch.")
+    return saved
+
+
 def pair(args, config):
+    button = pairing_button(config, args.side, args.button, getattr(args, "change_button", False))
+    if args.button is not None and args.button != button:
+        print(f"Keeping saved mode {button}. To change it, use --change-button with --button.")
     cfg = dict(
         side=args.side,
         port=args.port,
         can_serial=args.can_serial,
-        button=args.button,
+        button=button,
         signs=[-1, 1, -1, -1, 1, -1],
         order=list(range(6)),
     )
@@ -210,8 +247,8 @@ def pair(args, config):
             os.path.realpath(other["port"]) == tty or other["can_serial"] == args.can_serial
         ):
             raise ValueError("Duplicate channel or leader. Verify physical left/right.")
-    print(f"Pairing {args.side} on {tty} and {channel}. No YAM commands. ID 7 mode {args.button}.")
-    with contextlib.closing(Leader(cfg["port"], args.button)) as leader:
+    print(f"Pairing {args.side} on {tty} and {channel}. No YAM commands. ID 7 mode {button}.")
+    with contextlib.closing(Leader(cfg["port"], button)) as leader:
         for step in (
             "CLOSED, arm folded to match YAM zero",
             "comfortably open",

@@ -50,9 +50,12 @@ class Fixture:
         prompt = None
         if self.mode == 'prompt':
             prompt = dict(key='enable', nonce='e' * 32, expires=self.started + 200)
+        if self.mode == 'paused' and self.action == 'trial':
+            offer = {'release':'unlock', 'return':'park'}.get(self.issue, '')
         if self.issue == 'mismatch':
             offer = 'resume'
         return dict(id=SESSION, active=self.mode != 'done', action=self.action, side=self.side,
+                    leader_shift=getattr(self,"leader_shift",{}),
                     state=self.mode, started=self.started, prompt=prompt, lines=[], parked=self.parked,
                     control=offer, control_nonce=self.nonce if offer else '',
                     error='Targets frozen. Support arms. Check the input and realign or stop.' if self.mode=='paused' else '')
@@ -69,7 +72,7 @@ class Fixture:
             pos = [0, 1, 1.4, -.9, .3, .7, fraction]
             if self.issue == 'malformed' and key == 'left':
                 pos = [0]
-            rows[key] = dict(state='running' if self.issue == 'row' else self.mode, button='locked' if self.issue=='hold' else 'unlocked', samples=self.seq, command=[1] * 7,
+            rows[key] = dict(state='running' if self.issue == 'row' else self.mode, trial_action={'release':'unlock','return':'park'}.get(self.issue,''), trial_reason='ready' if self.issue in ('release','return') else 'feedback', button='locked' if self.issue in ('hold','release') else 'unlocked', samples=self.seq, command=[1] * 7,
                              return_ready=self.issue!='hold', return_reason='button',
                              lag_deg=[2,0,0,0,0,0], recovered=1, jaw_request=.25,
                              yam=dict(position=pos, sequence=self.seq, monotonic_ns=self.seq * 100000000))
@@ -93,8 +96,8 @@ class Fixture:
             action = payload['action']
             if action == 'restart':
                 self.side = payload['side']
-            self.mode = dict(restart='prompt', answer='running', resume='resuming',
-                             park='parking', stop='stopping', cancel='stopping')[action]
+            self.mode = dict(pair='working', trial='prompt', restart='prompt', answer='running', resume='resuming',
+                             unlock='paused', park='parking', stop='stopping', cancel='stopping')[action]
             if self.defer_park and action == 'park':
                 self.delayed = (route, self.wizard())
                 return
@@ -116,6 +119,8 @@ class Fixture:
         assert name == 'api/adapt', name
         sides = {key: dict(paired=True, verified=True, issues=[], leader_present=True, channel=f'can{i}')
                  for i, key in enumerate(('left', 'right'))}
+        sides['left'].update(grip_deg=[0,2.248,24.8,56.2], grip_target=[0,0,.7,1])
+        sides['right'].update(grip_deg=[-.5,1.732,20.5,55.3], grip_target=[0,0,.7,1])
         for side, mode in self.buttons.items():
             sides[side].update(paired=mode is not None, button=mode, verified=False)
         return route.fulfill(json=dict(schema=1, ready=True, selected=['left', 'right'], issues=[], sides=sides))
@@ -142,31 +147,77 @@ def pairing_modes(browser, args, locale):
     p.click('[data-job="pair"]')
     p.wait_for_function("document.querySelector('#wbutton').value === 'latching'")
     assert p.input_value('#wside') == 'left'
+    assert p.is_disabled('#wbutton') and not p.is_checked('#wchange')
+    p.check('#wchange')
     p.select_option('#wbutton', 'momentary')
-    p.select_option('#wside', 'right')
-    assert p.input_value('#wbutton') == 'latching'
-    p.select_option('#wbutton', 'off')
-    p.select_option('#wside', 'left')
-    assert p.input_value('#wbutton') == 'momentary'
     p.evaluate('window.stationUI.refreshText()')
     assert p.input_value('#wbutton') == 'momentary'
+    p.uncheck('#wchange')
+    assert p.is_disabled('#wbutton') and p.input_value('#wbutton') == 'latching'
     p.select_option('#wside', 'right')
-    assert p.input_value('#wbutton') == 'off'
+    assert p.is_disabled('#wbutton') and p.input_value('#wbutton') == 'latching'
+    f.capture(args.images, 'new-default-'+locale)
+    p.check('#wchange')
+    p.select_option('#wbutton', 'off')
     p.click('#wback')
     p.click('[data-job="pair"]')
-    assert p.input_value('#wbutton') == 'latching'
+    assert p.input_value('#wbutton') == 'latching' and p.is_disabled('#wbutton')
     f.buttons = dict(left='momentary', right='off')
     p.reload()
     p.click('[data-job="pair"]')
     p.wait_for_function("document.querySelector('#wbutton').value === 'momentary'")
-    p.select_option('#wside', 'right')
-    assert p.input_value('#wbutton') == 'off'
+    assert p.is_disabled('#wbutton')
+    p.check('#wchange')
     p.select_option('#wbutton', 'latching')
     p.evaluate('loadPlan()')
     assert p.input_value('#wbutton') == 'latching'
+    p.select_option('#wside', 'right')
+    assert p.input_value('#wbutton') == 'off' and p.is_disabled('#wbutton')
+    p.select_option('#wside', 'left')
+    assert p.input_value('#wbutton') == 'momentary' and not p.is_checked('#wchange')
+    p.click('#wback')
+    p.click('[data-job="trial"]')
+    assert p.is_disabled('#whold')
+    p.check('#wrenew')
+    assert p.is_disabled('#whold') and not p.is_checked('#wchange')
+    p.check('#wchange')
+    p.select_option('#whold', 'latching')
+    p.uncheck('#wchange')
+    assert p.input_value('#whold') == '' and p.is_disabled('#whold')
     assert p.is_disabled('#wbegin') and not p.is_checked('#wconfirmed')
     assert not f.posts and not f.errors, f.errors
     p.close()
+
+
+def submit_preferences(browser, args):
+    for job, saved, change in [('pair', None, False), ('pair','momentary',False),
+                               ('pair','latching',True), ('trial','latching',False),
+                               ('trial','latching',True)]:
+        p = browser.new_page(locale='en-US', service_workers='block')
+        f = Fixture(p, args.web)
+        f.buttons = dict(left=saved, right='latching')
+        p.goto(ORIGIN+'#yam')
+        p.click('[data-job="'+job+'"]')
+        if job == 'pair':
+            p.select_option('#wusb', '/mock/usb0')
+            p.select_option('#wcan', 'mock0')
+        else:
+            p.check('#wrenew')
+        if change:
+            p.check('#wchange')
+            p.select_option('#wbutton' if job=='pair' else '#whold', 'momentary')
+        p.check('#wconfirmed')
+        p.click('#wbegin')
+        p.wait_for_timeout(180)
+        assert len(f.posts)==1 and not f.errors, (f.errors, f.posts)
+        body=f.posts[0]
+        if job=='pair':
+            assert body['button']==('momentary' if change else saved or 'latching')
+            assert body.get('change_button')==('yes' if change else None)
+        else:
+            assert body['reference']=='renew'
+            assert body.get('hold')==('momentary' if change else None)
+        p.close()
 
 
 def workflow(browser, args):
@@ -304,6 +355,77 @@ def narrow(browser, args, width, lang):
     p.close()
 
 
+def leader_shift(browser, args, locale):
+    p = browser.new_page(viewport={"width":1366,"height":840}, locale=locale,service_workers="block")
+    f = Fixture(p,args.web)
+    f.action,f.side,f.mode = "trial","left","working"
+    f.leader_shift = {"left":dict(joint=6,degrees=3.5,phase="moving")}
+    p.goto(ORIGIN+"#yam")
+    p.wait_for_selector("#wshift")
+    txt = p.inner_text("#wshift")
+    assert "J6" in txt and "3.5°" in txt and ("稳住" if locale=="zh-CN" else "still") in txt, txt
+    p.wait_for_function("document.getElementById('ymap').textContent.includes('24.8° = 70%')")
+    f.capture(args.images,"leader-shift-"+locale)
+    p.select_option("#ysel","right")
+    p.wait_for_function("document.getElementById('ymap').textContent.includes('20.5° = 70%')")
+    f.leader_shift["left"]["phase"]="steady"
+    f.refresh()
+    p.wait_for_selector('#wshift[data-steady="true"]')
+    assert p.input_value("#ysel") == "right"
+    f.leader_shift = {}
+    f.refresh()
+    p.wait_for_selector("#wshift",state="hidden")
+    assert not f.posts and not f.errors
+    p.close()
+
+    p = browser.new_page(viewport={"width":390,"height":860},locale=locale,service_workers="block")
+    f = Fixture(p,args.web)
+    f.action,f.side,f.mode="restart","both","working"
+    f.leader_shift={s:dict(joint=i,degrees=2.3,phase="moving") for i,s in enumerate(("left","right"),1)}
+    p.goto(ORIGIN+"#teleop")
+    p.wait_for_selector("#wshift")
+    assert all(x in p.inner_text("#wshift") for x in ("J1","J2"))
+    f.capture(args.images,"leader-shift-dual-"+locale)
+    assert not f.posts and not f.errors
+    p.close()
+
+
+def trial_pause(browser, args, locale):
+    p = browser.new_page(viewport={'width': 1366, 'height': 840}, locale=locale, service_workers='block')
+    f = Fixture(p, args.web)
+    f.action, f.side, f.mode = 'trial', 'left', 'paused'
+    p.goto(ORIGIN + '#yam')
+    p.wait_for_selector('#wpark:disabled')
+    assert p.is_disabled('#wcontrolConfirm') and p.is_enabled('#wquick')
+    f.refresh(issue='release')
+    p.wait_for_selector('#wunlock:disabled')
+    p.check('#wcontrolConfirm')
+    assert p.is_disabled('#wpark')
+    f.capture(args.images, 'trial-release-'+locale)
+    p.click('#wunlock')
+    p.wait_for_timeout(250)
+    assert [r['action'] for r in f.posts] == ['unlock']
+    f.nonce = 'c'*32
+    f.refresh(issue='return')
+    p.wait_for_selector('#wcontrolConfirm:enabled')
+    assert p.is_disabled('#wpark') and not p.is_checked('#wcontrolConfirm')
+    p.check('#wcontrolConfirm')
+    f.refresh(issue='old')
+    p.wait_for_selector('#wcontrolConfirm:disabled')
+    assert p.is_disabled('#wpark') and p.is_hidden('#wunlock')
+    f.nonce = 'd'*32
+    f.refresh(issue='return')
+    p.wait_for_selector('#wcontrolConfirm:enabled')
+    assert not p.is_checked('#wcontrolConfirm')
+    f.capture(args.images,'trial-recovered-'+locale)
+    p.check('#wcontrolConfirm')
+    p.click('#wpark')
+    p.wait_for_selector('#wcontrol', state='hidden')
+    assert [r['action'] for r in f.posts] == ['unlock','park']
+    assert not f.errors, f.errors
+    p.close()
+
+
 def trial_return(browser, args):
     p = browser.new_page(viewport={'width': 1366, 'height': 840}, locale='zh-CN', service_workers='block')
     f = Fixture(p, args.web)
@@ -363,8 +485,14 @@ def main():
                                      args=['--enable-unsafe-swiftshader'] if args.webgl else ['--disable-webgl'])
         for locale in ('en', 'zh-CN'):
             pairing_modes(browser, args, locale)
+        submit_preferences(browser, args)
         print('PASS  EN/ZH pairing defaults, manual choices and saved sides')
         trial_return(browser, args)
+        for locale in ('en-US', 'zh-CN'):
+            leader_shift(browser, args, locale)
+            trial_pause(browser, args, locale)
+        print('PASS  EN/ZH startup shift and side-specific grip preview')
+        print('PASS  EN/ZH · trial pause · unlock · separate return confirmation')
         workflow(browser, args)
         narrow(browser, args, 320, 'en')
         narrow(browser, args, 390, 'zh-CN')

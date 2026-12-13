@@ -117,7 +117,10 @@ def main():
     p.add_argument("side", choices=SIDES)
     p.add_argument("--port", required=True)
     p.add_argument("--can-serial", required=True)
-    p.add_argument("--button", choices=MODES, required=True)
+    p.add_argument("--button", choices=MODES,
+                   help="First pairing defaults to latching. A paired side keeps its saved mode.")
+    p.add_argument("--change-button", action="store_true",
+                   help="Explicitly replace the saved switch mode with --button on this side.")
     for mode, label in [
         ("check", "Read leaders only and inspect Linux CAN configuration"),
         ("trial", "Enable a physical arm for commissioning"),

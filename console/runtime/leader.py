@@ -99,7 +99,9 @@ class Button:
 
 
 class Gap(TimeoutError):
-    def __init__(self, missing):
+    def __init__(self, missing, *, observed_deg=None):
+        # Evidence for gap classification only. Never feed a partial read to the mapper.
+        self.observed_deg = observed_deg
         self.missing = missing
         super().__init__(f"No fresh reply from leader IDs {missing}")
 
@@ -168,6 +170,7 @@ class Leader:
         self.serial.reset_input_buffer()
         buf, replies = bytearray(), {}
         end = time.monotonic() + 0.060
+        arm_complete = False
         self.send(request(self.ids))
         while len(replies) < len(self.ids):
             left = end - time.monotonic()
@@ -175,6 +178,8 @@ class Leader:
                 break
             buf.extend(self.serial.read(max(1, self.serial.in_waiting)))
             read_frames(buf, self.ids, replies)
+            if not arm_complete and all(i in replies for i in range(7)):
+                arm_complete = time.monotonic() <= end
         st = self.stats
         st["samples"] += 1
         st["received"] = sorted(replies)
@@ -191,6 +196,9 @@ class Leader:
                 counts = st["missing_counts"]
                 counts[str(sid)] = counts.get(str(sid), 0) + 1
             st["error"] = str(Gap(missing)) if missing else "Host receive deadline exceeded"
+            if missing == [7] and arm_complete:
+                st["button_only_misses"] = st.get("button_only_misses", 0) + 1
+                raise Gap(missing, observed_deg=tuple(replies[i] for i in range(7)))
             raise Gap(missing)
         angles = [replies[i] for i in range(7)]
         st["angles_deg"] = angles
@@ -201,6 +209,10 @@ class Leader:
             if not levels or levels[-1] != st["button_level_deg"]:
                 levels.append(st["button_level_deg"])
                 del levels[:-8]
+                edges = st.setdefault("button_edges", [])
+                edges.append(dict(sample=st["samples"], time_ns=time.time_ns(),
+                                  level=levels[-1], gaps=st["missing_counts"].get("7", 0)))
+                del edges[:-8]
         return dict(
             position=list(map(math.radians, angles)),
             source_id=st["samples"],
