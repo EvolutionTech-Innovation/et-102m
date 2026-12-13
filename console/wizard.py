@@ -13,6 +13,7 @@ import ctypes
 import errno
 import json
 import fcntl
+import math
 import os
 from pathlib import Path
 import re
@@ -226,6 +227,7 @@ class Wizard:
         self.active = self.cancelled = self.stopping = self.enabled = False
         self.updated = self.started = self.deadline = self.stop_at = 0.0
         self.prompt = self.child = self.master = None
+        self.alignment = None
         self.waiting = []
         self.lines = deque(maxlen=55)
         self.tail = ""
@@ -252,6 +254,7 @@ class Wizard:
                 state=self.state,
                 active=self.active,
                 prompt=dict(self.prompt) if self.prompt else None,
+                alignment=self.alignment,
                 lines=list(self.lines),
                 error=self.error,
                 started=self.started,
@@ -372,6 +375,25 @@ class Wizard:
             raise WizardError(self.error) from exc
 
     def _protocol(self, part):
+        if part.startswith(("ET_ALIGN ", "ET_ALIGN_WAIT ")):
+            if self.action != "trial" or self.enabled or self.prompt or self.stopping or self.cancelled:
+                return True
+            if part in ("ET_ALIGN_WAIT steady", "ET_ALIGN_WAIT feedback"):
+                self.alignment = dict(reason=part.split()[1], rows=[], close=False)
+            else:
+                try:
+                    data = json.loads(part.removeprefix("ET_ALIGN "))
+                    rows = data["rows"]
+                    if (type(data["close"]) is not bool or len(rows) != 6
+                            or any(type(r["outside"]) is not bool or any(
+                                type(r[k]) not in (int, float) or not math.isfinite(r[k])
+                                for k in ("actual", "target", "delta")) for r in rows)):
+                        return True
+                    self.alignment = dict(reason="pose", rows=rows, close=data["close"])
+                except (TypeError, ValueError, KeyError, OverflowError):
+                    return True
+            self.state = "aligning"
+            return True
         if not part.startswith(("ET_CONTROL ", "ET_PARK", "ET_RESUM", "ET_REJECT")):
             return False
         if (self.stopping or self.cancelled or self.closing or not self.enabled
@@ -421,6 +443,7 @@ class Wizard:
         pass_prompt = self.prompt and self.prompt["key"] == "pass"
         self.cancelled = self.cancelled or cancel or not self.enabled or bool(pass_prompt)
         self.prompt = None
+        self.alignment = None
         self.updated = time.time()
         self.control = self.control_nonce = self.pending = ""
         self.state = "stopping"
@@ -470,12 +493,14 @@ class Wizard:
         self.prompt = dict(
             key=key, text=prompt.strip(), nonce=secrets.token_hex(16), expires=self.updated + ttl
         )
+        self.alignment = None
         self.state = "prompt"
 
     def _finish(self, code, error=None):
         if self.tail.strip():
             self.lines.append(self.tail.strip()[:640])
         self.prompt = None
+        self.alignment = None
         self.active = False
         self.control = self.control_nonce = self.pending = ""
         if self.state == "parking" and not self.parked:

@@ -1,6 +1,7 @@
 """Supervised, local ET-102M session. No remote commands or automatic restarts."""
 
 import contextlib
+import json
 import multiprocessing as mp
 import os
 import signal
@@ -13,6 +14,7 @@ from equipment import (
     ROOT,
     STATE,
     STOP,
+    UnsteadyCapture,
     aligned,
     digest,
     identity,
@@ -24,7 +26,7 @@ from equipment import (
     stable,
 )
 from leader import Gap, Leader, level, status
-from mapping import ChangedDuringGap, FollowerTarget, ResumeCheck, vector
+from mapping import ChangedDuringGap, FollowerTarget, ResumeCheck, pose_rows, vector
 from motion import ActionToken, ParkTrajectory
 from commissioning import TrialEvidence, confirmed
 
@@ -358,6 +360,36 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
         os._exit(code)
 
 
+def align_trial(cfg, leader):
+    """Read the leader until it is aligned, without opening the follower."""
+    deadline = time.monotonic() + 45
+    last_error = None
+    print("Align the leader with its paired pose. Hold still with the handle fully closed.", flush=True)
+    while time.monotonic() < deadline:
+        if STOP.exists():
+            raise RuntimeError("Cancelled")
+        try:
+            sample = stable(leader)
+        except UnsteadyCapture as exc:
+            last_error = exc
+            print("ET_ALIGN_WAIT steady", flush=True)
+        except Gap as exc:
+            last_error = exc
+            print("ET_ALIGN_WAIT feedback", flush=True)
+        else:
+            try:
+                aligned(cfg, sample)
+            except ValueError as exc:
+                last_error = exc
+                rows = pose_rows(cfg["reference_deg"], sample["angles_deg"])
+                grip = abs(sample["angles_deg"][6] - cfg["grip_deg"][0]) > 2
+                print("ET_ALIGN " + json.dumps(dict(rows=rows, close=grip)), flush=True)
+            else:
+                return
+        time.sleep(0.35)
+    raise RuntimeError(f"Trial alignment timed out. {last_error}")
+
+
 def start(mode, selected, config, *, expected_channels=None):
     trial = mode == "trial"
     channels = {}
@@ -379,7 +411,10 @@ def start(mode, selected, config, *, expected_channels=None):
             stack.enter_context(lock(STATE / f"yam-{ch}.lock"))
             ready_can(ch)
             with contextlib.closing(Leader(cfg["port"], cfg["button"])) as leader:
-                aligned(cfg, stable(leader))
+                if trial and os.environ.get("ET_SESSION_ID"):
+                    align_trial(cfg, leader)
+                else:
+                    aligned(cfg, stable(leader))
             log(side, cfg["port"], ch, cfg["can_serial"], cfg["button"])
         log("PHYSICAL START. Standard YAM, linear 4310 gripper only. Grippers WILL cycle.")
         log(

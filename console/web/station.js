@@ -147,7 +147,7 @@
   if(dev?.inspection)return T('Inspection only','仅检查连接');
   if(active()){
    if(state.state==='running'&&isRun(state.action)&&!feedbackCurrent())return T('Check feedback','请核实反馈');
-   return ({prompt:T('Waiting for you','等待现场操作'),running:T('Following','正在跟随'),stopping:T('Stopping…','正在停止…'),
+   return ({aligning:T('Align the leader','请对齐主臂'),prompt:T('Waiting for you','等待现场操作'),running:T('Following','正在跟随'),stopping:T('Stopping…','正在停止…'),
     paused:T('Following paused','跟随已暂停'),parking:T('Returning…','正在回位…'),resuming:T('Resuming…','正在恢复跟随…')})[state.state]||T('In progress','执行中')
   }
   if(!dev?.installed)return T('Installation required','需要安装');
@@ -216,13 +216,40 @@
   const align=st.state==='paused'&&isRun(st.action)&&!controlKey?
      T('Support the arms and check the connection. Realign the arms and restore the previous handle opening and hold button state. Resume appears after alignment is verified.',
        '请托稳机械臂、排查连接，重新对齐主从臂。将手柄开度和悬停按键恢复到暂停前的状态。控制器确认对齐后才会显示恢复按钮。'):'';
-  put('wstep',!active()?ended:pr?promptText(key):align||warning||underway);
+  const checking=active()&&st.state==='aligning'&&st.action==='trial'&&!failCount;
+  const alignment=checking?st.alignment:null;
+  const instruction=alignment?.reason==='feedback'?T(
+   'Waiting for fresh leader feedback. Check the leader connection. Follower remains off.',
+   '正在等待主臂回包。请检查主臂连接。从臂保持未使能。'):alignment?.reason==='steady'?T(
+   'Hold the leader still and release the hold button. Follower remains off.',
+   '请托稳主臂并松开悬停按钮。从臂保持未使能。'):T(
+   'Return the highlighted joints to their paired angles. Close the handle and hold still. Follower remains off.',
+   '请将高亮关节调回配对角度，合拢手柄并保持稳定。从臂保持未使能。');
+  put('wstep',!active()?ended:pr?promptText(key):checking?instruction:align||warning||underway);
+  const rows=alignment?.rows||[];
+  set('walign',!!rows.length);
+  $('walignRows').replaceChildren(...rows.map((row,i)=>{
+   const tr=document.createElement('tr');
+   tr.dataset.outside=String(row.outside);
+   const joint=document.createElement('th');
+   joint.scope='row';
+   joint.textContent='J'+(i+1)+' · ID '+i;
+   tr.append(joint);
+   const delta=(row.delta>0?'+':'')+row.delta.toFixed(2)+'°';
+   for(const value of [row.actual.toFixed(2)+'°',row.target.toFixed(2)+'°',row.outside?delta+' · '+T('Outside range','超范围'):delta]){
+    const cell=document.createElement('td');
+    cell.textContent=value;
+    tr.append(cell);
+   }
+   return tr
+  }));
   const lines=st.lines||[], last=lines.filter(x=>/\/dev\/serial\//.test(x)&&x.length<210);
   const message=st.error?.startsWith('Targets frozen.')?
    T('Targets frozen. Realign before resuming or stop now.','从臂目标位置已保持。请重新对齐后恢复跟随，或直接停止。'):
    st.error==='Return unconfirmed. Verify arm position and power on site.'?
     T(st.error,'回位未得到确认，请现场核实手臂位置与供电。'):st.error;
-  put('wphysical',key==='enable'?last.join('\n'):message||'');
+  put('wphysical',key==='enable'?last.join('\n'):alignment?.close?
+   T('Handle is open. Close it fully.','手柄未合拢，请完全合拢。'):message||'');
   const samples=Object.entries(fresh(snap)?snap.sides||{}:{}).map(([s,d])=>{
    let t=sideLabel(s)+' · '+T('samples ','读取 ')+(d.samples||0);
    if(d.tested)t+='   '+T('axes ','已测轴 ')+d.tested.join(', ')+'   '+T('grip ','夹爪 ')+d.hand_phase+'/3   '+T('hold ','锁定 ')+d.lock_cycles+'   '+(d.parked?T('parked','已回折'):T('away','未回折'));

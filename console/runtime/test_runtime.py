@@ -360,6 +360,30 @@ class TestSupervisor(unittest.TestCase):
 
 
 class TestRegression(unittest.TestCase):
+    def test_trial_requires_fresh_aligned_pose_before_enable_offer(self):
+        import session
+        from equipment import UnsteadyCapture
+
+        cfg = dict(DEFAULT, reference_deg=[0, 0, 0, 0, 2.4, 0])
+        wrong = dict(angles_deg=[0, 0, 0, 0, -1.3, 0, 0], button_raw=None)
+        correct = dict(angles_deg=cfg["reference_deg"] + [0], button_raw=None)
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(session, "STOP", Path(directory) / "STOP"),
+            patch.object(session, "stable", side_effect=[wrong, Gap([4]), UnsteadyCapture(), correct]) as read,
+            patch.object(session.time, "sleep"),
+            patch("builtins.print") as output,
+            patch("builtins.input") as ask,
+        ):
+            session.align_trial(cfg, object())
+            self.assertEqual(read.call_count, 4)
+            ask.assert_not_called()
+        messages = [call.args[0] for call in output.call_args_list]
+        row = json.loads(messages[1].split(" ", 1)[1])["rows"][4]
+        self.assertAlmostEqual(row["delta"], -3.7)
+        self.assertTrue(row["outside"])
+        self.assertEqual(messages[2:], ["ET_ALIGN_WAIT feedback", "ET_ALIGN_WAIT steady"])
+
     def test_aliases(self):
         from equipment import unique_ports
 

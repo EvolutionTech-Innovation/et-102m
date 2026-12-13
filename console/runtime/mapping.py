@@ -225,12 +225,22 @@ def build_mapping(config, limits, trial):
     return JointMapping(dict(data, verified_on_hardware=config.get("accepted", False)))
 
 
+PAIR_TOLERANCE_DEG = 3.0
+
+
+def pose_rows(reference, angles):
+    actual = vector(angles)
+    return [
+        dict(actual=a, target=b, delta=a - b, outside=abs(a - b) > PAIR_TOLERANCE_DEG)
+        for a, b in zip(actual, vector(reference, 6))
+    ]
+
+
 def aligned(cfg, sample):
     actual = vector(sample["angles_deg"])
-    ref = cfg["reference_deg"]
-    for i, (a, b) in enumerate(zip(actual, ref)):
-        if abs(a - b) > 3:
-            raise ValueError(f"Return leader ID {i} to its paired pose (delta {a - b:.1f} degrees)")
+    for i, row in enumerate(pose_rows(cfg["reference_deg"], actual)):
+        if row["outside"]:
+            raise ValueError(f"Return leader ID {i} to its paired pose (delta {row['delta']:.1f} degrees)")
     if abs(actual[6] - cfg["grip_deg"][0]) > 2:
         raise ValueError("Fully close the leader handle")
     if sample["button_raw"] is not None and abs(sample["button_raw"] - 180) <= 5:

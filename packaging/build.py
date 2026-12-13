@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble an RC6 release candidate. Never install, publish or enable equipment."""
+"""Assemble an RC7 release candidate. Never install, publish or enable equipment."""
 from __future__ import annotations
 
 import argparse
@@ -126,7 +126,7 @@ def build(out, cache=None, fetch=False):
             checksums(downloads)
         check(digest((stage / ARCHIVE).read_bytes()) == kit_hash, "Release archive changed during build")
         checksums(stage)
-    print(f"RC6 staging complete: {out}")
+    print(f"RC7 staging complete: {out}")
 
 
 if __name__ == "__main__":

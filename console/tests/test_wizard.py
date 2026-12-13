@@ -52,6 +52,12 @@ try:
         print("Read only",flush=True)
         time.sleep(.04)
     elif mode in ("trial","adapt"):
+        if mode=="trial" and sys.argv[3]=="left":
+            rows=[dict(actual=0.0,target=0.0,delta=0.0,outside=False) for _ in range(6)]
+            rows[4]=dict(actual=-1.3,target=2.4,delta=-3.7,outside=True)
+            print("ET_ALIGN "+json.dumps(dict(rows=rows,close=False)),flush=True)
+            while True:
+                time.sleep(.03)
         if input('Type ENABLE to confirm. ')!='ENABLE':
             sys.exit(3)
         print('FOLLOWING. Park and support before Ctrl+C. Torque will switch off.',flush=True)
@@ -152,6 +158,17 @@ class WizardTest(unittest.TestCase):
             )
         self.answer("pass", "PASS")
         self.assertIn("Fixture accepted", self.wait("done")["lines"])
+
+    def test_alignment_has_no_enable_prompt_and_can_cancel(self):
+        self.w.submit(dict(action="trial", side="left"))
+        snap = self.wait("aligning")
+        self.assertEqual(snap["alignment"]["rows"][4]["delta"], -3.7)
+        self.assertTrue(snap["alignment"]["rows"][4]["outside"])
+        self.assertIsNone(snap["prompt"])
+        with self.assertRaises(wizard.WizardError):
+            self.w.submit(dict(action="answer", id=snap["id"], nonce="0" * 32, value="ENABLE"))
+        self.w.submit(dict(action="cancel", id=snap["id"]))
+        self.assertIsNone(self.wait("cancelled")["alignment"])
 
     def test_cancel_trial_never_accepts(self):
         self.w.submit(dict(action="trial", side="right"))

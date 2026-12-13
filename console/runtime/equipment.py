@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from leader import MODES, Gap, Leader
-from mapping import aligned, build_mapping
+from mapping import aligned, build_mapping, pose_rows
 
 ROOT = Path(__file__).resolve().parent
 STATE = Path.home() / ".local/state/evolution-tech"
@@ -116,13 +116,17 @@ def mapping(cfg, trial):
     return build_mapping(dict(cfg, accepted=(cfg.get("verified") == digest(cfg))), LIMITS, trial)
 
 
+class UnsteadyCapture(ValueError):
+    """A fresh sample could not be captured while the leader was held still."""
+
+
 def stable(leader):
     arr = [leader.read() for _ in range(18)]
     for i, values in enumerate(zip(*(v["angles_deg"] for v in arr))):
         if max(values) - min(values) > 1:
-            raise ValueError(f"ID {i} moved during capture. Repeat with a steady hand.")
+            raise UnsteadyCapture(f"ID {i} moved during capture. Repeat with a steady hand.")
     if any(a["button_raw"] is not None and abs(a["button_raw"] - 180) <= 5 for a in arr):
-        raise ValueError("Unlock ID 7 before capturing.")
+        raise UnsteadyCapture("Unlock ID 7 before capturing.")
     return arr[-1]
 
 
@@ -154,8 +158,13 @@ def pair(args, config):
             a = sample["angles_deg"]
             if not cfg.get("reference_deg"):
                 cfg.update(reference_deg=a[:6], grip_deg=[])
-            if max(abs(x - y) for x, y in zip(cfg["reference_deg"], a)) > 3:
-                raise ValueError("Keep arm joints stationary during handle calibration.")
+            for i, row in enumerate(pose_rows(cfg["reference_deg"], a)):
+                if row["outside"]:
+                    raise ValueError(
+                        f"Keep arm joints stationary during handle calibration. J{i + 1} "
+                        f"(ID {i}): {row['actual']:.1f}°, target {row['target']:.1f}° "
+                        f"(delta {row['delta']:+.1f}°)."
+                    )
             if len(cfg["grip_deg"]) < 3:
                 cfg["grip_deg"].append(a[6])
             else:

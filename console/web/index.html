@@ -110,6 +110,12 @@
 <div class="between"><h3 id="wtitle"></h3><span id="wclock"></span></div>
 <p id="wstep"></p>
 <div id="wphysical"></div>
+<div id="walign" hidden>
+<table aria-labelledby="wstep">
+<thead><tr><th scope="col" data-t="Joint|关节"></th><th scope="col" data-t="Current|当前"></th><th scope="col" data-t="Paired|配对值"></th><th scope="col" data-t="Difference|偏差"></th></tr></thead>
+<tbody id="walignRows"></tbody>
+</table>
+</div>
 <div id="wevidence"></div>
 <div id="wcontrol" hidden>
 <p id="wcontrolHint"></p>
@@ -164,7 +170,7 @@
 <details class="cli"><summary data-t="Terminal alternative|使用终端操作"></summary><p data-t="In the activated runtime terminal, inspect the saved pairs first.|在已激活的 runtime 终端先核对配对结果。"></p><pre>python evt.py adapt</pre>
 <p data-t="After a witnessed trial, park the arms, clear the workspace and keep the physical stop in reach. Follow the prompts. The grippers will cycle after ENABLE.|逐侧试动验收后，将手臂置于待机位，清空工作区，现场人员随时可急停。按终端提示操作，输入 ENABLE 后夹爪会自动开合。"></p><pre>python evt.py adapt --run</pre>
 <a class="link" href="#daily" data-t="Daily operation ↗|日常操作 ↗"></a></details></section>
-<section id="guide" class="page inner" hidden><div class="heading"><h2 data-t="Guide|使用指南"></h2><span class="kicker">ET-102M &nbsp; / &nbsp; RC6</span></div><div id="manual"></div><div id="credits"></div></section>
+<section id="guide" class="page inner" hidden><div class="heading"><h2 data-t="Guide|使用指南"></h2><span class="kicker">ET-102M &nbsp; / &nbsp; RC7</span></div><div id="manual"></div><div id="credits"></div></section>
 </main>
 <dialog id="modal"><div class="between"><h3 data-t="Scan a leader|扫描主臂"></h3><button id="close" data-tip="Close|关闭">×</button></div>
 <div id="offline" hidden><p data-t="USB scanning requires the installed kit. Run this command in its top folder and open the local address shown.|当前是离线视图。要读取 USB，请在完整安装包根目录运行下方命令，打开终端显示的本机网址。"></p><pre>bash support.sh</pre><a class="link" href="#install" data-t="Installation guide ↗|安装指南 ↗"></a></div>
