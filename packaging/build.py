@@ -15,13 +15,13 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE / "site"))
-from build_delivery import (ARCHIVE, LEAK, OFFLINE, VERSION, check, checksums, digest,
+from build_delivery import (ARCHIVE, LEAK, OFFLINE, VERSION, UBUNTU_REVISION, check, checksums, digest,
                             output_dir, pack, snapshot)
 from offline_install import patch_portable
 
 PACKAGE = "et102m-ubuntu-amd64.deb"
 RELEASE = ("https://github.com/EvolutionTech-Innovation/et-102m/releases/"
-           f"download/et102m-v{VERSION}-ubuntu1")
+           f"download/et102m-v{VERSION}-ubuntu{UBUNTU_REVISION}")
 PUBLIC_FILES = {
     ".nojekyll", "app.js", "guides.js", "index.html", "mark.svg", "style.css",
     "model/arm.js", "model/follower.js", "model/yam.js", "model/MODEL.md", "model/THIRD_PARTY.txt",

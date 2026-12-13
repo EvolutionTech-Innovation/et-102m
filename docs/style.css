@@ -26,6 +26,10 @@ details{border-top:1px solid var(--line)}summary{font-weight:550;display:flex;al
 #desk .check{align-items:flex-start;gap:8px;margin:16px 0 8px;font-size:14px;cursor:pointer}#desk .check input{width:16px;height:16px;flex:none;margin:3px 0}
 #desk h3{margin:0;font-size:clamp(20px,2.6vw,27px)}#wprocess,#wsetup{margin-top:20px}#wprocess details{margin-top:20px;padding-bottom:0}#wprocess summary{padding:14px 0 0;font-size:13px;color:var(--muted)}#wlog{font:12px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto}
 #desk #wfeedback,#desk #wrefs{color:var(--amber)}#wphysical{font:13px/1.65 var(--mono);color:var(--tint)}#wevidence{margin-top:10px;white-space:pre-line}
+#walign table{border-collapse:collapse;margin:12px 0;font-size:13px;text-align:right}
+#walign th,#walign td{padding:5px 12px;border-bottom:1px solid #33404b}
+#walign th:first-child{text-align:left}
+#walign tr[data-outside="true"]{color:var(--amber);font-weight:600}
 .winputs{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}.winputs label{font-size:13px;color:var(--muted)}.winputs select{margin-top:7px;width:100%;min-width:0;text-overflow:ellipsis}.winputs label:only-child{max-width:280px}
 #wanswer{background:var(--bg);border:1px solid #475968;color:inherit;border-radius:6px;font:15px var(--mono);height:40px;padding:0 12px;width:134px}
 #sessionStrip{position:sticky;top:var(--bar);z-index:7;padding:8px var(--edge);display:flex;align-items:center;justify-content:space-between;gap:10px;background:#20292e;border-bottom:1px solid #4e6068}

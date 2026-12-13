@@ -22,9 +22,9 @@ HERE = Path(__file__).resolve().parent
 from desktop_copy import desktop_files
 from ubuntu_numpy import ubuntu_wheel
 sys.path.insert(0, str(HERE.parent.parent))
-from build_delivery import LEAK, VERSION as ZIP_VERSION, output_dir, unpack_kit, validate
+from build_delivery import LEAK, VERSION as ZIP_VERSION, UBUNTU_REVISION, output_dir, unpack_kit, validate
 
-VERSION = ZIP_VERSION.replace("-", "~") + "-1"
+VERSION = ZIP_VERSION.replace("-", "~") + f"-{UBUNTU_REVISION}"
 TARGET = {"22.04": "3.10", "24.04": "3.12"}
 FIXED_DATE = "1797120000"
 APP = Path("opt/evolution-tech/et-102m")

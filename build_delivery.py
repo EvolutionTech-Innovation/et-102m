@@ -18,6 +18,7 @@ SOURCE = HERE / "console"
 BUSINESS = HERE
 CARD = SOURCE / "ET-102M_Cable_Guide.pdf"
 VERSION = "1.0.0-rc12"
+UBUNTU_REVISION = 2
 ARCHIVE = f"EvolutionTech_ET-102M_YAM_v{VERSION}.zip"
 OFFLINE = "ET-102M_3D_Offline.html"
 STAMP = (2026, 12, 13, 0, 0, 0)
@@ -88,6 +89,10 @@ def validate(files):
     if OPTIONAL.intersection(files) or re.search(
             rb"^\s*(?:from motion import|import motion)\b", files["runtime/session.py"], re.M):
         check(OPTIONAL.issubset(files), "Keep the motion module and its offline tests together")
+    label = VERSION.replace("-rc", " RC").encode()
+    check(b"Effective for packages marked " + label + b"." in files["ET-102M-Terms.txt"]
+          and "适用于 ".encode() + label + " 软件包。".encode() in files["ET-102M-Terms.txt"],
+          "Official edition notice does not match the software version")
     check(files["SHA256SUMS"] == manifest(files), "Invalid RC12 content manifest")
     for name, data in files.items():
         check(not LEAK.search(data), f"Check private material in {name}")

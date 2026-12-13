@@ -2,9 +2,9 @@
 
 A 6+1 DoF leader arm for single- and dual-arm teleoperation. Read the leader from Python, explore wiring faults in the browser, or run the local YAM console on Ubuntu.
 
-[**3D product guide**](https://evolutiontech-innovation.github.io/et-102m/) · [Ubuntu download](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc6-ubuntu1/et102m-ubuntu-amd64.deb) · [Release notes](RELEASE.md) · [中文](#中文)
+[**3D product guide**](https://evolutiontech-innovation.github.io/et-102m/) · [Ubuntu download](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc12-ubuntu2/et102m-ubuntu-amd64.deb) · [Release notes](RELEASE.md) · [中文](#中文)
 
-> **RC6 is a prerelease for supervised evaluation.** Offline tests and simulation cannot establish hardware readiness. Field commissioning is still required. The public demo uses example data and cannot move a robot.
+> **RC12 is a prerelease for supervised evaluation.** Offline tests and simulation cannot establish hardware readiness. Field commissioning is still required. The public demo uses example data and cannot move a robot.
 
 ![English-language YAM console with simulated feedback](docs/media/console-en.png)
 
@@ -23,18 +23,18 @@ A 6+1 DoF leader arm for single- and dual-arm teleoperation. Read the leader fro
 
 Use native Ubuntu Desktop 22.04 or 24.04 on Intel or AMD x86-64. Both use the same package. Each standard YAM v1 needs a linear DM4310 gripper and its own USB-CAN adapter with a unique serial number. YAM Pro, Ultra and other gripper types are outside this release.
 
-Download [et102m-ubuntu-amd64.deb](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc6-ubuntu1/et102m-ubuntu-amd64.deb) and [SHA256SUMS](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc6-ubuntu1/SHA256SUMS) into one folder. Open a terminal there and run the following. Internet access is needed for system dependencies.
+Download [et102m-ubuntu-amd64.deb](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc12-ubuntu2/et102m-ubuntu-amd64.deb) and [SHA256SUMS](https://github.com/EvolutionTech-Innovation/et-102m/releases/download/et102m-v1.0.0-rc12-ubuntu2/SHA256SUMS) into one folder. Open a terminal there and run the following. Internet access is needed for system dependencies.
 
 ```bash
 sha256sum -c SHA256SUMS && sudo apt install ./et102m-ubuntu-amd64.deb
 ```
 
-RC6 has an integrity checksum and no publisher signature. Open **ET-102M** from Applications. The console runs on the same computer. No GitHub account, activation code or recurring online check is required.
+RC12 has an integrity checksum and no publisher signature. Open **ET-102M** from Applications. The console runs on the same computer. No GitHub account, activation code or recurring online check is required.
 
 ## First session
 
-1. In **YAM → Pairing & trial**, follow the [connection checks](https://evolutiontech-innovation.github.io/et-102m/#test) and [pairing guide](https://evolutiontech-innovation.github.io/et-102m/#pair). Commission one side at a time.
-2. **The guided trial moves hardware.** A trained operator must verify the physical side, clear the motion path and keep the emergency stop within reach. Ubuntu may request permission to configure USB-CAN. Each physical start separately requires the operator to type `ENABLE` and select **Enable on site**. The gripper cycles through its full travel.
+1. In **YAM → Pairing & trial**, follow the [connection checks](https://evolutiontech-innovation.github.io/et-102m/#test) and [pairing guide](https://evolutiontech-innovation.github.io/et-102m/#pair). Commission one side at a time. For a fitted hold button, use **Check input** and tap twice about two seconds apart. Review the suggested type for that side.
+2. **The guided trial uses normal travel and speed. Begin with small movements.** A trained operator must verify the physical side, clear the motion path and keep the emergency stop within reach. Ubuntu may request permission to configure USB-CAN. Each physical start separately requires the operator to type `ENABLE` and select **Enable on site**. The gripper cycles through its full travel.
 3. After a witnessed trial for each side, use **Teleoperation** for subsequent sessions. End the session from the console and verify shutdown at the equipment. **Closing the browser leaves the controller running.** Software controls cannot replace a physical emergency stop.
 
 ## Licensing
@@ -45,4 +45,4 @@ The original Evolution Tech software in this repository is released under [Apach
 
 ET-102M HD 主臂提供[只读 Python SDK](sdk/)、[本机遥操程序](console/)和[三维故障演示](https://evolutiontech-innovation.github.io/et-102m/#diagnostics)。支持单臂、双臂，适配标准 I2RT YAM v1 和直线 DM4310 夹爪。Ubuntu 22.04 / 24.04 桌面版（x86-64）共用一个[安装包](https://evolutiontech-innovation.github.io/et-102m/#download)。免登录、免激活，首次安装需要联网补齐系统依赖。新版自有素材可非商用试用，购买正版硬件的客户可配合其设备商用。详见安装包内的授权说明。
 
-**RC6 是预发布版。** 请由受训人员在现场完成逐侧配对和试动。试动会驱动实机，夹爪会全程开合。关闭网页不会停机，结束操作请在控制台停机并现场确认。自研软件按 Apache-2.0 开源，商标、图形与主臂展示模型单独保留权利，第三方组件沿用各自许可。
+**RC12 是预发布版。** 请由受训人员在现场完成逐侧配对和试动。检查主臂时可间隔 2 秒短按两次，按侧核对悬停按钮类型。试动和日常遥操使用相同行程与速度，请从小幅动作开始。使能时夹爪会全程开合。关闭网页不会停机，结束操作请在控制台停机并现场确认。自研软件按 Apache-2.0 开源，商标、图形与主臂展示模型单独保留权利，第三方组件沿用各自许可。
