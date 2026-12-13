@@ -19,6 +19,7 @@
  function tell(text){put('wfeedback',text);set('wfeedback',!!text)}
  const input=()=>$('wanswer').value;
  const chosen=()=>$('wside').value;
+ let retestSide='';
  if(local){
   $('yamTabs').hidden=false;
   for(const a of all('nav a[href="#yam"],.go a[href="#yam"]'))a.href='#teleop';
@@ -71,7 +72,7 @@
  function checkFeedback(){
   validUntil=-Infinity;
   const snap=sessionSnapshot();
-  if(!active()||(!isRun(state.action)&&state.action!=='trial')||!fresh(snap)||!['paused','running'].includes(state.state)||
+  if(!active()||(!isRun(state.action)&&state.action!=='trial')||!fresh(snap)||!['paused','running','return_wait'].includes(state.state)||
      snap.state!==state.state||snap.timestamp<state.started)return;
   if(owner!==state.id){owner=state.id;telemetry.clear()}
   const sides=Object.keys(snap.sides||{});
@@ -84,6 +85,7 @@
    if(!['left','right'].includes(key)||row?.state!==state.state||!Array.isArray(v)||v.length!==7||
       !v.every(Number.isFinite)||v.slice(0,6).some(x=>Math.abs(x)>4*Math.PI)||v[6]<-.1||v[6]>1.1||
       !Number.isSafeInteger(y.sequence)||y.sequence<0||!Number.isFinite(y.monotonic_ns)||y.monotonic_ns<0)return;
+   if(state.state==='return_wait'&&(row.return_ready!==true||!['off','unlocked'].includes(row.button)))return;
    const prev=telemetry.get(key);
    if(prev&&(snap.timestamp<prev.at||y.sequence<prev.seq||y.monotonic_ns<prev.time||
        (y.sequence===prev.seq)!==(y.monotonic_ns===prev.time)))return;
@@ -100,8 +102,9 @@
   if(!(trial||daily()&&isRun(state?.action))||document.hidden||!active()||!state.id||state.prompt||
      !dev?.installed||dev.inspection||busy||!token||!/^[0-9a-f]{32}$/i.test(state.control_nonce||''))return '';
   const snap=sessionSnapshot(),op=state.control;
-  const expected=op==='park'?'running':op==='resume'?'paused':'';
+  const expected=op==='park'?(state.state==='return_wait'?'return_wait':'running'):op==='resume'?'paused':'';
   if(!expected||!feedbackCurrent()||snap.timestamp<state.started||state.state!==expected||snap.state!==expected)return '';
+  if(Date.now()/1000-snap.timestamp>=.9)return '';
   if(trial&&!['off','unlocked'].includes(snap.sides?.[state.side]?.button))return '';
   const key=[state.id,op,state.control_nonce].join('/');
   return key===consumedKey?'':key;
@@ -119,7 +122,11 @@
    const available=!!key&&op===state.control;
    set('w'+op,available);$('w'+op).disabled=!available||!$('wcontrolConfirm').checked;
   }
-  if(key)put('wcontrolHint',state.action==='trial'?
+  const retry=state?.state==='return_wait';
+  put('wpark',retry?T('Continue return and stop','继续回位并停机'):T('Return and stop','回位并停机'));
+  if(key)put('wcontrolHint',retry?
+   T('Signal restored. Motors are on. Confirm a clear path, empty jaw and support at the starting pose before continuing. No automatic restart.',
+     '信号已恢复，电机仍使能。确认路径和夹爪清空、终点有支撑，再继续回位。不会自动继续。'):state.action==='trial'?
    T('Return this YAM to its starting pose, then release torque. Ensure support at the destination. Clear the path and jaw. No obstacle detection. Keep the leader still.','本侧 YAM 回到本轮起始姿态，随后卸力。确认终点有可靠支撑，清空路径和夹爪。无自动避障，保持主臂不动。'):
    state.control==='park'?
    T('Release leader hold first. Keep clear of buttons during the return. The arms return to their engagement pose with grippers unchanged, then switch off torque.','请先解除主臂悬停，回位中勿碰按键。手臂回到本轮接合姿态后停机卸力，回位时夹爪保持不动。'):
@@ -152,7 +159,7 @@
   if(active()){
    if(state.state==='running'&&isRun(state.action)&&!feedbackCurrent())return T('Check feedback','请核实反馈');
    return ({aligning:T('Check starting pose','请核对起始姿态'),prompt:T('Waiting for you','等待现场操作'),running:T('Following','正在跟随'),stopping:T('Stopping…','正在停止…'),
-    paused:T('Following paused','跟随已暂停'),parking:T('Returning…','正在回位…'),resuming:T('Resuming…','正在恢复跟随…')})[state.state]||T('In progress','执行中')
+    return_wait:T('Return paused · powered','回位暂停 · 仍使能'),paused:T('Following paused','跟随已暂停'),parking:T('Returning…','正在回位…'),resuming:T('Resuming…','正在恢复跟随…')})[state.state]||T('In progress','执行中')
   }
   if(!dev?.installed)return T('Installation required','需要安装');
   if(dev.busy)return T('Device in use','设备被占用');
@@ -182,7 +189,9 @@
   if(!act)return;
   all('.pairField').forEach(e=>e.hidden=!pairing);
   set('wrenewRow',act==='trial');
-  const mode=plan?.sides?.[chosen()]?.button;
+  const saved=plan?.sides?.[chosen()];
+  set('wretest',act==='trial'&&saved?.verified===true&&!saved?.issues?.length&&!$('wrenew').checked&&!$('whold').value);
+  const mode=saved?.button;
   set('wholdRow',act==='trial'&&['latching','momentary'].includes(mode));
   put('wholdSaved',mode==='latching'?T('Saved · latching','已保存 · 自锁式'):T('Saved · momentary','已保存 · 瞬时式'));
   $('whelp').href=isRun(act)?'#daily':'#pair';
@@ -192,7 +201,7 @@
    check:T('Read inputs for 15 s. Check directions. If fitted, tap twice, 2 s apart. No YAM commands.','只读 15 秒。核对各轴方向。有悬停按钮时请短按两次，间隔 2 秒。不会启动 YAM。'),
    trial:T('Fold, align and support both arms. The current leader pose sets the trial reference. Begin with small movements. ENABLE cycles the gripper and revokes prior approval. PASS saves the calibration and switch type.','请将主从臂摆正对齐、托稳并合拢手柄。以当前主臂姿态标定，先小幅试动。ENABLE 后夹爪全程开合，上次验收失效。PASS 后保存标定和按钮类型。'),
    restart:T('Check the selected pairs and restore their CAN links if needed. Ubuntu may ask for permission. Type ENABLE only after the checks. The grippers will cycle.','先检查所选配对，必要时尝试恢复已配对的 CAN 连接，Ubuntu 可能请求授权。检查通过后需输入 ENABLE，夹爪会自动开合。'),
-   run:T('The controller checks calibration and hardware before asking for ENABLE. A full gripper cycle follows confirmation.','控制器会先核对标定与硬件。通过后需手动输入 ENABLE，夹爪会全程开合。')
+   run:T('Single-side check using the accepted settings. Confirm the side before ENABLE. The gripper will cycle. No calibration changes.','沿用已验收参数试操，不改标定。请核对侧别，输入 ENABLE 后夹爪会全程开合。')
   })[act]);
   put('wsafety',pairing||reading?T('I verified the side and stopped recording and control. The arms are supported, YAM is off and the leader is powered.','已确认侧别，停止录制和遥操，手臂已支撑，从臂断电，主臂通电。'):T('I am at the physical stop. The arms are folded, handles closed, hold released, paths clear and recording stopped.','我在现场且可随时急停，已回折、手柄合拢、解除悬停，路径和夹爪已清空，已停录。'));
   put('wbegin',pairing?T('Read reference','读取基准'):reading?T('Check for 15 s','检查 15 秒'):act==='trial'?T('Calibrate & check','对齐标定并检查'):T('Check before enabling','开始使能前检查'));
@@ -207,7 +216,7 @@
  }
  function menus(reset=false){
   if(!planAction)return;
-  const sides=isRun(planAction)?['auto','both','left','right']:planAction==='check'?['left','right','both']:['left','right'];
+  const sides=planAction==='run'?['left','right']:isRun(planAction)?['auto','both','left','right']:planAction==='check'?['left','right','both']:['left','right'];
   if(reset){$('wrenew').checked=false;$('whold').value=''}
   if(reset)for(const k of ['wside','wusb','wcan','wbutton'])$(k).value='';
   selectMenu('wside',sides.map(s=>[s,sideLabel(s)]));
@@ -242,7 +251,13 @@
    st.state==='done'&&st.parked===true?
    T('Return completed. Check the final position and verify that motor torque is off.','已回到本轮接合姿态，请现场核对位置并确认电机已卸力。'):
    st.state==='error'?T('Controller stopped reporting normal progress. Verify power and inspect the log before retrying.','控制程序报错。再次操作前，请核实电源状态并查看日志。'):st.state==='cancelled'?T('Cancelled. Check the equipment before returning to work.','已取消，请核实设备状态。'):st.action==='pair'?T('Pairing saved. Check input, then run a guided trial.','配对已保存，接下来请检查主臂，再做单臂试动。'):st.action==='check'?T('Input check finished. Review the results in Diagnostics.','读取结束，请在诊断中复核结果。'):st.action==='trial'?T('Trial completed. Check the approved pairing below.','试动结束，请核对下方验收状态。'):T('Session ended. Verify torque is off.','会话已结束，请现场确认已经卸力。');
-  const underway=st.state==='parking'?T('Returning to the engagement pose. Keep clear and leave the hold button untouched.','正在回到本轮接合姿态，请远离运动范围，勿碰悬停按键。'):st.state==='resuming'?T('Waiting for confirmation from the controller. Stay clear.','等待控制器确认恢复，请远离运动范围。'):st.state==='stopping'?T('Waiting for shutdown. Support the arms.','等待停机，请支撑机械臂。'):st.state==='running'?(st.action==='trial'?T('Test each axis separately, then close, open and close the grip. Test hold twice if fitted. For acceptance, release hold and verify parked first. Confirm support and a clear path before Return and stop.','逐个试动各轴，夹爪完成合、开、合。有悬停时测试两次锁定和解锁。验收前请解除悬停并确认显示“已回折”。清空路径、确认终点支撑后选回位并停机。'):T('Closing this tab keeps the arms active. Stop now skips the return motion.','关闭页面不会停机。直接停止会跳过回位。')):st.action==='check'?T('Support the leader. If fitted, briefly tap the hold button twice, 2 s apart.','托稳主臂。有悬停按钮时请短按两次，间隔 2 秒。'):T('Waiting for the controller. Keep clear.','等待控制器反馈，请保持距离。');
+  const waiting=st.state==='return_wait';
+  const reasons=Object.values(snap?.sides||{}).map(d=>d.return_reason);
+  const waitText=(controlKey?T('Feedback restored. A fresh confirmation is required.','反馈已恢复，需重新确认。'):!fresh(snap)?T('Feedback stale. Check support and power on site.','反馈过期，现场核实支撑和供电。'):
+    reasons.includes('button')?T('Hold signal detected. Check the switch and release it.','检测到悬停信号，请核对按键并解除悬停。'):
+    T('Leader signal interrupted. Check the connection.','主臂信号中断，请检查连接。'))+
+    T(' Return paused. Motors remain on. Direct stop releases torque.',' 回位暂停，电机仍使能。直接停机会卸力。');
+  const underway=waiting?waitText:st.state==='parking'?T('Returning to the engagement pose. Keep clear and leave the hold button untouched.','正在回到本轮接合姿态，请远离运动范围，勿碰悬停按键。'):st.state==='resuming'?T('Waiting for confirmation from the controller. Stay clear.','等待控制器确认恢复，请远离运动范围。'):st.state==='stopping'?T('Waiting for shutdown. Support the arms.','等待停机，请支撑机械臂。'):st.state==='running'?(st.action==='trial'?T('Test each axis separately, then close, open and close the grip. Test hold twice if fitted. For acceptance, release hold and verify parked first. Confirm support and a clear path before Return and stop.','逐个试动各轴，夹爪完成合、开、合。有悬停时测试两次锁定和解锁。验收前请解除悬停并确认显示“已回折”。清空路径、确认终点支撑后选回位并停机。'):T('Closing this tab keeps the arms active. Stop now skips the return motion.','关闭页面不会停机。直接停止会跳过回位。')):st.action==='check'?T('Support the leader. If fitted, briefly tap the hold button twice, 2 s apart.','托稳主臂。有悬停按钮时请短按两次，间隔 2 秒。'):T('Waiting for the controller. Keep clear.','等待控制器反馈，请保持距离。');
   const align=st.state==='paused'&&isRun(st.action)&&!controlKey?
      T('Support the arms and check the connection. Realign the arms and restore the previous handle opening and hold button state. Resume appears after alignment is verified.',
        '请托稳机械臂、排查连接，重新对齐主从臂。将手柄开度和悬停按键恢复到暂停前的状态。控制器确认对齐后才会显示恢复按钮。'):'';
@@ -297,12 +312,31 @@
   const refLine=lines.find(x=>x.startsWith('YAM folded reference (degrees) '));
   if(key==='enable'&&refLine)last.push(refLine.replace('YAM folded reference (degrees)',T('YAM reference (°)','本侧 YAM 回折基准（°）')));
   const cause=st.state==='error'||hot?[...lines].reverse().find(x=>/YAM (temperature|folded pose|thermal guard) \//.test(x)):'';
-  put('wphysical',key==='enable'?last.join('\n'):[detail,cause,message].filter(Boolean).join('\n'));
+  const fault=st.state==='error'?Object.entries(snap?.sides||{}).filter(([,d])=>d.error).map(([k,d])=>sideLabel(k)+' · '+d.error).join(' / '):'';
+  put('wphysical',key==='enable'?last.join('\n'):[detail,cause,fault,message].filter(Boolean).join('\n'));
   const samples=Object.entries(fresh(snap)?snap.sides||{}:{}).map(([s,d])=>{
    let t=sideLabel(s)+' · '+T('samples ','读取 ')+(d.samples||0);
    if(Array.isArray(d.button_history)&&d.button_history.length)t+='   ID 7 '+d.button_history.join(' → ')+'°'+(st.action==='check'?T(' · signal only',' · 仅读信号'):' · '+(d.button==='locked'?T('Hold','悬停'):d.button==='unlocked'?T('Released','已释放'):T('Pending','待确认')));
    if(Array.isArray(d.limited_axes)&&d.limited_axes.length)t+='   '+T('At limit ','到达行程边界 ')+d.limited_axes.map(i=>'J'+(i+1)).join(', ');
+   const recoveries=(d.recovered||0)+(d.startup_recoveries||0);
+   if(recoveries)t+=T(' · auto-recovered ',' · 自动恢复 ')+recoveries;
+   if(st.state==='running'&&d.state==='running'){
+    const lag=(d.lag_deg||[]).map(Math.abs), peak=Math.max(...lag);
+    if(peak>=1)t+=T(' · command lag J',' · 指令滞后 J')+(lag.indexOf(peak)+1)+' '+peak.toFixed(1)+'°';
+    if(Number.isFinite(d.jaw_request)&&Number.isFinite(d.yam?.position?.[6]))
+     t+=T(' · jaw target / actual ',' · 夹爪目标 / 实测 ')+Math.round(100*d.jaw_request)+'% / '+Math.round(100*d.yam.position[6])+'%';
+   }
+   if(waiting&&!d.return_ready&&d.return_reason)t+=d.return_reason==='button'?T(' · hold signal',' · 悬停信号'):T(' · lost feedback',' · 反馈中断');
    if(d.tested)t+='   '+T('axes ','已测轴 ')+d.tested.join(', ')+'   '+T('grip ','夹爪 ')+d.hand_phase+'/3   '+T('hold ','锁定 ')+d.lock_cycles+'   '+(d.parked?T('parked','已回折'):T('away','未回折'));
+   if(st.action==='trial'&&st.state==='running'&&Array.isArray(d.tested)){
+    const missing=[1,2,3,4,5,6].filter(i=>!d.tested.includes(i));
+    const next=!d.hand_phase?T('Start folded with jaw closed','先回折并合拢手柄'):
+     missing.length?T('Check J','待测 J')+missing.join(',')+T(' · one at a time, 3° or more, others under 2°',' · 单轴至少 3°，其余小于 2°'):
+     d.hand_phase<3?(d.hand_phase===1?T('Open fully','完全张开'):T('Close fully','完全合拢')):
+     d.button!=='off'&&d.lock_cycles<2?T('Complete two hold cycles','完成两次锁定与解除'):
+     !d.parked?T('Return to folded pose before acceptance','验收前先回折并合拢手柄'):T('Checks complete. Confirm support before return','已完成检查，确认支撑后再回位');
+    t+=' · '+next;
+   }
    return t
   });
   put('wevidence',active()&&!pr?samples.join(isRun(st.action)?'   /   ':'\n'):'');
@@ -328,7 +362,7 @@
   set('openConsole',!local);
   set('wlaunch',local&&!planAction&&!active()&&!dev?.inspection);
   set('wsetup',!!planAction&&!active());set('wrefs',false);
-  put('wstatus',status);$('wled').dataset.kind=failCount||dev?.inspection||state?.state==='paused'||(state?.state==='running'&&isRun(state?.action)&&!feedbackCurrent())?'warn':ready&&(!blocked||active())?'on':'';
+  put('wstatus',status);$('wled').dataset.kind=failCount||dev?.inspection||['paused','return_wait'].includes(state?.state)||(state?.state==='running'&&isRun(state?.action)&&!feedbackCurrent())?'warn':ready&&(!blocked||active())?'on':'';
   put('wcounts',dev?'USB × '+dev.ports.length+'   /   CAN × '+dev.cans.length:'');
   put('winfo',!local?T('For physical equipment, install the kit and start the console on the connected Ubuntu computer. The curves below use example data.','连接实机时，请先在连接机械臂的 Ubuntu 电脑安装套件并启动控制台。下方使用示例曲线。'):dev?.inspection?T('USB and CAN inventory only. No motor feedback was requested.','当前仅核对 USB 与 CAN 设备清单，未请求电机反馈。'):T('Complete installation on the connected computer, then restart the local console.','请在连接机械臂的电脑上完成安装并重新打开本机控制台。'));
   if(dev?.reference&&Object.keys(dev.reference).length){
@@ -353,6 +387,7 @@
   if(!res.ok)throw Error('Offline');
   return res.json()
  }
+ function infoFast(){return ['return_wait','parking','paused'].includes(state?.state)}
  async function sync(refresh=true){
   if(!local){paint();return}
   if(busy)return;
@@ -390,7 +425,7 @@
    if(t!==epoch)return;
    ready=false;failCount++;error='';$('wconfirmed').checked=false;$('wanswer').value='';clearOffer();
   }
-  paint();schedule(failCount?Math.min(8000,600*2**Math.min(failCount,4)):active()?650:2600);
+  paint();schedule(failCount?Math.min(8000,600*2**Math.min(failCount,4)):active()?(infoFast()?250:450):2600);
  }
  async function send(body){
   // A direct stop may supersede a pending request. An older response must not overwrite it.
@@ -424,6 +459,11 @@
   if(!document.hidden&&local){checkedAt=-Infinity;if(here()||active())sync(true)}
   paint()
  });
+ $('wretest').onclick=()=>{
+  const key=chosen();
+  if($('wretest').hidden||planAction!=='trial'||!['left','right'].includes(key)||active()||busy||failCount||!ready)return;
+  retestSide=key;location.hash='teleop'
+ };
  $('wback').onclick=()=>{planAction='';error='';paint()};
  $('wconfirmed').onchange=setupText;
  $('whold').onchange=$('wrenew').onchange=()=>{$('wconfirmed').checked=false;setupText()};
@@ -454,7 +494,13 @@
   refreshLinks,
   refreshText(){clearOffer();menus();paint()},
   reload(){sync(true)},
-  route(){clearOffer();choosePage();$('wconfirmed').checked=false;planAction='';$('wanswer').value='';paint();if(here()||active())sync(true)}
+  route(){
+   clearOffer();choosePage();$('wconfirmed').checked=false;planAction='';$('wanswer').value='';
+   if(daily()&&retestSide&&!active()&&ready&&!busy&&!failCount&&dev?.installed&&!dev?.inspection){
+    planAction='run';menus(true);$('wside').value=retestSide;
+   }
+   retestSide='';paint();if(here()||active())sync(true)
+  }
  };
  choosePage();paint();if(local)sync(true);
 })();

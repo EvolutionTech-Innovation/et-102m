@@ -45,7 +45,7 @@ class Fixture:
     def wizard(self):
         if self.mode == 'idle':
             return dict(id='', active=False, state='idle')
-        offer = {'running': 'park', 'paused': 'resume'}.get(self.mode, '')
+        offer = {'running': 'park', 'return_wait': 'park', 'paused': 'resume'}.get(self.mode, '')
         prompt = None
         if self.mode == 'prompt':
             prompt = dict(key='enable', nonce='e' * 32, expires=self.started + 200)
@@ -69,6 +69,8 @@ class Fixture:
             if self.issue == 'malformed' and key == 'left':
                 pos = [0]
             rows[key] = dict(state='running' if self.issue == 'row' else self.mode, button='locked' if self.issue=='hold' else 'unlocked', samples=self.seq, command=[1] * 7,
+                             return_ready=self.issue!='hold', return_reason='button',
+                             lag_deg=[2,0,0,0,0,0], recovered=1, jaw_request=.25,
                              yam=dict(position=pos, sequence=self.seq, monotonic_ns=self.seq * 100000000))
         return dict(mode='trial' if self.action == 'trial' else 'start', timestamp=stamp,
                     state=self.mode, sides=rows)
@@ -282,9 +284,30 @@ def trial_return(browser, args):
     p.check('#wcontrolConfirm')
     p.click('#wpark')
     p.wait_for_selector('#wcontrol', state='hidden')
+    f.nonce='c'*32
+    f.refresh(mode='return_wait',issue='hold')
+    p.wait_for_function("document.querySelector('#wstep').textContent.includes('仍使能')")
+    assert p.is_hidden('#wcontrol') and p.is_enabled('#wquick')
+    p.wait_for_selector('#follower[data-state="live"]')
+    assert '回位暂停' in p.inner_text('#yf-mode')
+    f.capture(args.images, 'trial-return-wait')
+    f.refresh()
+    p.wait_for_selector('#wpark:disabled')
+    f.capture(args.images,'trial-return-ready')
+    assert '继续回位' in p.inner_text('#wpark') and not p.is_checked('#wcontrolConfirm')
+    p.check('#wcontrolConfirm')
+    p.click('#wpark')
+    p.wait_for_selector('#wcontrol',state='hidden')
     p.click('#wquick')
     p.wait_for_timeout(300)
-    assert [r['action'] for r in f.posts] == ['park','stop'], f.posts
+    assert [r['action'] for r in f.posts] == ['park','park','stop'], f.posts
+    f.refresh(mode='idle')
+    p.click('button[data-job="trial"]')
+    p.select_option('#wside','right')
+    p.click('#wretest')
+    p.wait_for_url('**/#teleop')
+    assert p.input_value('#wside')=='right' and p.is_disabled('#wbegin')
+    assert not p.is_checked('#wconfirmed') and len(f.posts)==3
     assert not f.errors, f.errors
     p.close()
 

@@ -233,6 +233,7 @@ class Wizard:
         self.state = "idle"
         self.control = self.control_nonce = self.pending = ""
         self.parked = self.unverified_return = False
+        self.return_wait = False
         self.active = self.cancelled = self.stopping = self.enabled = False
         self.updated = self.started = self.deadline = self.stop_at = 0.0
         self.prompt = self.child = self.master = None
@@ -357,7 +358,13 @@ class Wizard:
                 if not isinstance(sides, dict) or set(sides) != {self.side}:
                     return False
                 row = sides[self.side]
-                if row.get("state") != "running" or row.get("button") not in ("off", "unlocked"):
+                if row.get("state") != state or row.get("button") not in ("off", "unlocked"):
+                    return False
+            if state == "return_wait":
+                sides = data.get("sides", {})
+                if (not sides or any(row.get("state") != state or row.get("return_ready") is not True
+                                     or row.get("button") not in ("off", "unlocked")
+                                     for row in sides.values())):
                     return False
             return (data.get("session") == self.id and data["mode"] == ("trial" if self.action == "trial" else "start")
                     and data["state"] == state and data["timestamp"] >= self.started
@@ -369,7 +376,7 @@ class Wizard:
     def _motion(self, body):
         _shape(body, "id", "nonce", "value")
         action = body["action"]
-        expected = "running" if action == "park" else "paused"
+        expected = ("return_wait" if self.return_wait else "running") if action == "park" else "paused"
         if (not self.active or self.state != expected or self.stopping or self.cancelled
                 or (self.action not in ("run", "restart") and not (self.action == "trial" and action == "park" and self.side in SIDES))
                 or not self.enabled or self.prompt
@@ -438,17 +445,23 @@ class Wizard:
             if self.pending and self.pending == action:
                 # A changed offer supersedes a queued request that did not match.
                 self.pending = ""
-                self.state = "running" if action == "park" else "paused"
-            expected = "running" if action == "park" else "paused"
+                self.state = ("return_wait" if self.return_wait else "running") if action == "park" else "paused"
+            expected = ("return_wait" if self.return_wait else "running") if action == "park" else "paused"
             if not self.pending and self.state == expected:
                 self.control, self.control_nonce = action, token
         elif self.pending and part == "ET_REJECTED " + self.pending:
-            self.state = "paused" if self.pending == "resume" else "running"
+            self.state = "paused" if self.pending == "resume" else ("return_wait" if self.return_wait else "running")
             self.pending = ""
             self.lines.append("Request expired. Check the current state. 请求已过期，请核实当前状态。")
         elif part == "ET_CONTROL clear":
             self.control = self.control_nonce = ""
+        elif part == "ET_PARK_WAIT" and self.state in ("parking", "return_wait"):
+            self.return_wait = True
+            self.control = self.control_nonce = self.pending = ""
+            self.state = "return_wait"
+            self.lines.append("Return paused. Motors still enabled. 回位暂停，电机仍使能。")
         elif part == "ET_PARKING" and self.pending == "park":
+            self.return_wait = False
             self.pending = ""
             self.state = "parking"
             self.lines.append("Returning to the engagement pose. 正在回到本轮接合姿态。")
@@ -552,7 +565,7 @@ class Wizard:
         self.prompt = None
         self.active = False
         self.control = self.control_nonce = self.pending = ""
-        if self.state == "parking" and not self.parked:
+        if self.state in ("parking", "return_wait") and not self.parked:
             self.error = "Return unconfirmed. Verify arm position and power on site."
         self.updated = time.time()
         if error:

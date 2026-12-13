@@ -26,6 +26,7 @@ def snapshot(state):
     i+=1
     row=dict(state=state, samples=i, button="off", yam=dict(position=[0.,0.,0.,0.,0.,0.,0.3],
         sequence=i,monotonic_ns=time.monotonic_ns(),temperature_c=[27]*7))
+    if state == "return_wait": row["return_ready"]=True
     info=dict(schema=1,session=sid,mode="start",timestamp=time.time(),stamp=time.monotonic(),
               state=state,sides=dict(left=row,right=row))
     if (base/'stale').exists(): info['stamp']-=9
@@ -35,6 +36,9 @@ def snapshot(state):
 def wait(command):
     state="paused" if command=="resume" else "running"
     token=("a" if command=="resume" else "b")*32
+    if command=="park" and (base/'park').exists():
+        state="return_wait"
+        token="c"*32
     snapshot(state)
     print("ET_CONTROL",command,token,flush=True)
     while not select.select([sys.stdin],[],[],.04)[0]:
@@ -50,6 +54,10 @@ try:
         print("ET_RESUMED",flush=True)
     wait("park")
     print("ET_PARKING",flush=True)
+    if (base/'interrupt').exists():
+        print("ET_PARK_WAIT",flush=True)
+        wait("park")
+        print("ET_PARKING",flush=True)
     for _ in range(5):
         snapshot('parking')
         time.sleep(.05)
@@ -139,6 +147,19 @@ class Operator(unittest.TestCase):
         self.assertEqual(result['prompt']['key'], 'pass')
         self.w.submit(dict(action='answer',id=park['id'],nonce=result['prompt']['nonce'],value='PASS'))
         self.wait(state='done')
+
+    def test_return_wait_requires_explicit_confirmation_and_new_token(self):
+        (self.root/'normal').touch()
+        (self.root/'interrupt').touch()
+        self.start()
+        original=self.body('park')
+        self.w.submit(original)
+        snap=self.wait(state="return_wait",control="park")
+        with self.assertRaises(wizard.WizardError):
+            self.w.submit(original)
+        self.assertEqual((self.root/'park').read_text(),'PARK '+original['nonce'])
+        self.w.submit(dict(original,nonce=snap['control_nonce']))
+        self.assertTrue(self.wait(state="done")["parked"])
 
     def test_no_replay_no_second_enable(self):
         self.start()

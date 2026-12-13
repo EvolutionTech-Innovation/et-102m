@@ -130,7 +130,7 @@
    const rec=samples[selected], live=rec&&rec.valid&&performance.now()-rec.changed<2000&&
       Date.now()/1000-rec.at<2&&Date.now()/1000-rec.at>=-.3;
    const inUse=!!link?.active&&['run','restart','trial'].includes(link.action);
-   const parking=inUse&&link.state==='parking'&&link.action!=='trial';
+   const parking=inUse&&['parking','return_wait'].includes(link.state);
    const awaiting=parking&&!live&&performance.now()-returningAt<2000&&!rec?.parking;
    const draft=!rec&&!inUse;
    const mode=live?'live':draft?'demo':'stale';
@@ -139,11 +139,11 @@
    by('sides').hidden=draft;
    by('version').hidden=!draft;
    by('time').textContent=rec?new Date(rec.at*1000).toLocaleTimeString([], {hour12:false}):'';
-   by('mode').textContent=live&&parking?t('Return feedback','回位反馈'):
+   by('mode').textContent=live&&parking&&link.state==='return_wait'?t('Return paused · feedback','回位暂停 · 实机反馈'):live&&parking?t('Return feedback','回位反馈'):
       live?t('Feedback snapshot','实机反馈快照'):draft?t('Example pose','示例姿态'):
       awaiting?t('Awaiting feedback','等待读数'):
       rec?t('Last reading · paused','上次读数 · 已暂停更新'):t('No feedback','暂无实机反馈');
-   by('legend').textContent=live?t('Measured values update about every 0.65 s. Image shows joint locations.','数值约每 0.65 秒更新，图片仅标示关节位置。'):
+   by('legend').textContent=live?t('Measured joint positions. The image is a guide only.','显示实测关节值，图示仅用于定位。'):
       draft?t('Drag to change views. The slider shows example poses.','拖动切换视角，滑块切换示例姿态。'):
       awaiting?t('Waiting for a new measurement during return.','正在等待回位过程中的新读数。'):
       rec?t('Feedback stopped. The last pose may differ from the arm.','反馈已中断。保留的姿态可能与实机不同。'):
@@ -163,8 +163,8 @@
    schedule();
  }
  function update(info, snapshot, ok, paired){
-   const parking=info?.state==='parking'&&['run','restart'].includes(info.action);
-   if(parking&&(link?.state!=='parking'||info.id!==priorId))returningAt=performance.now();
+   const parking=['parking','return_wait'].includes(info?.state)&&['run','restart','trial'].includes(info.action);
+   if(parking&&(link?.state!==info.state||info.id!==priorId))returningAt=performance.now();
    if(info?.id!==priorId){
      priorId=info?.id;manual=false;if(sides.includes(info?.side))selected=info.side;
      for(const s of sides)delete samples[s]

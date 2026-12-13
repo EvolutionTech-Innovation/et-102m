@@ -368,6 +368,8 @@ class FollowerTarget:
             target[6] = max(self.q[6] - dt, min(self.q[6] + dt, target[6]))
             self.closing = abs(target[6] - requested) > 0.001
         self.q = self.mapping.limit_step(target, self.q, dt)
+        self.lag_deg = [round(math.degrees(a-b), 2) for a,b in zip(target[:6], self.q[:6])]
+        self.jaw_request = details["requested_position"][6]
         self.t, self.last = now, sample
         return self.q[:]
 

@@ -267,6 +267,7 @@ def simulated_side(side, cfg, channel, trial, stop, run, pause, ready, powered, 
     from leader import status
 
     st = status("off")
+    held = False
     if trial:
         st.update(tested=[], hand_phase=1, lock_cycles=0, parked=False)
     powered.set()
@@ -277,7 +278,16 @@ def simulated_side(side, cfg, channel, trial, stop, run, pause, ready, powered, 
     commit_started = {}
     while not stop.is_set():
         if pause.motion.park.is_set():
-            st.update(state="parking", at_entry=True)
+            from session import return_blocked, return_epoch
+            m = pause.motion
+            if cfg["hold"] and side == "left" and not held:
+                m.interrupts[side].value += 1
+                held = True
+            if return_blocked(m):
+                st.update(state="return_wait", at_entry=False, return_epoch=return_epoch(m),
+                          return_ready=True, yam=dict(monotonic_ns=time.monotonic_ns()))
+            else:
+                st.update(state="parking", at_entry=True, return_epoch=return_epoch(m))
         elif pause.is_set():
             n = pause.motion.resume.value
             st.update(state="paused", resume_aligned=True, resume_ready=n)
@@ -304,7 +314,7 @@ def simulated_side(side, cfg, channel, trial, stop, run, pause, ready, powered, 
 
 
 class TestSupervisor(unittest.TestCase):
-    def run_session(self, interrupt, ordinary_stop=False, reject_once=False, trial=False):
+    def run_session(self, interrupt, ordinary_stop=False, reject_once=False, trial=False, hold=False):
         import tempfile
         import threading
         from pathlib import Path
@@ -347,7 +357,7 @@ class TestSupervisor(unittest.TestCase):
                     patch("recovery.LATCH", latch),
                 ):
                     cfg = {
-                        s: {"button": "off", "interrupt": interrupt, "reject_once": reject_once}
+                        s: {"button": "off", "hold": hold, "interrupt": interrupt, "reject_once": reject_once}
                         for s in (("left",) if trial else ("left", "right"))
                     }
                     watchdog.start()
@@ -380,6 +390,16 @@ class TestSupervisor(unittest.TestCase):
         self.assertLess(events.index("ET_RESUME_FAILED"), events.index("ET_RESUMED"))
         self.assertEqual(2, sum(msg.startswith("ET_CONTROL resume ") for msg in events))
 
+    def test_return_pause_requires_new_token_for_one_or_two_sides(self):
+        for trial in (True, False):
+            events = self.run_session(False, trial=trial, hold=True)
+            tokens = [m for m in events if m.startswith("ET_CONTROL park ")]
+            self.assertEqual(len(tokens), 2)
+            self.assertNotEqual(*tokens)
+            self.assertLess(events.index("ET_PARK_WAIT"), events.index(tokens[1]))
+            self.assertLess(events.index(tokens[1]), events.index("ET_PARKED"))
+            self.assertEqual(events.count("ET_PARKING"), 2)
+
     def test_ordinary_stop_never_returns(self):
         events = self.run_session(False, True)
         self.assertNotIn("ET_PARKING", events)
@@ -390,3 +410,72 @@ class TestSupervisor(unittest.TestCase):
         self.assertLess(events.index("ET_PARKING"), events.index("ET_PARKED"))
         self.assertLess(events.index("ET_PARKED"), events.index("ET_TRIAL_UNVERIFIED"))
         self.assertFalse(any("resume" in event for event in events))
+
+class TestReturnGuard(unittest.TestCase):
+    def setUp(self):
+        import multiprocessing
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from session import ReturnGuard
+        from leader import Gap
+        self.leader = Mock(goal=None)
+        self.leader.decoder.locked = False
+        self.leader.read.side_effect = [dict(sample(1), button_raw=180), Gap([7]),
+                                    sample(3), sample(4), sample(5), sample(6),
+                                    dict(sample(7),button_raw=180)]
+        self.motion = SimpleNamespace(**{k:{s:multiprocessing.RawValue("I",0) for s in ("left","right")}
+                                         for k in ("interrupts","ack")})
+        self.g = ReturnGuard(self.motion, "right")
+        self.st = dict(yam=dict(sequence=0),command=[0]*7)
+        self.last = sample(0)
+
+    def tick(self):
+        self.st["yam"]["sequence"]+=1
+        return self.g.check(self.leader, self.last, self.st, [0]*7)
+
+    def test_button_gap_recovery_and_relock(self):
+        from session import return_blocked
+        self.assertFalse(self.tick())
+        self.assertEqual(self.st["button"],"locked")
+        self.assertFalse(self.tick())
+        self.assertEqual(self.st["return_reason"],"feedback")
+        for ready in (False,False,True):
+            self.assertFalse(self.tick())
+            self.assertEqual(self.st["return_ready"],ready)
+        self.assertTrue(return_blocked(self.motion))
+        self.motion.ack["right"].value=1
+        self.assertTrue(self.tick())
+        self.assertFalse(self.tick())
+        self.assertTrue(return_blocked(self.motion))
+        self.assertEqual(self.g.counter.value,2)
+        self.leader.send.assert_not_called()
+
+    def test_tracking_fault_during_return_wait_still_aborts(self):
+        self.st["command"][0]=1.
+        with self.assertRaisesRegex(RuntimeError, "not tracking"):
+            self.tick()
+
+    def test_unlocked_levels_are_equivalent_only_for_return(self):
+        from session import read_return_input
+        self.leader.read.side_effect=[dict(sample(1),button_raw=90)]
+        read_return_input(self.leader,self.last)
+
+    def test_startup_gap_requires_new_stable_capture(self):
+        from leader import Gap
+        from session import startup_capture
+        from unittest.mock import Mock
+        leader=Mock(stats={})
+        leader.read.side_effect=[Gap([7])]+[sample(i) for i in range(1,19)]
+        self.assertEqual(startup_capture(leader,lambda:False,first=True)["source_id"],18)
+        self.assertEqual(leader.stats["startup_recoveries"],1)
+
+    def test_startup_cancel_and_identity_errors_are_not_retried(self):
+        from session import startup_capture
+        from unittest.mock import Mock
+        leader=Mock()
+        leader.read.side_effect=ValueError("Duplicate ID")
+        with self.assertRaises(ValueError):
+            startup_capture(leader,lambda:False,first=True)
+        with self.assertRaises(RuntimeError):
+            startup_capture(leader,lambda:True,first=True)
+        self.assertEqual(leader.read.call_count,1)

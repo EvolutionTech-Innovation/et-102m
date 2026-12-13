@@ -117,17 +117,110 @@ def read_yam(robot, st):
     return st["yam"]["position"]
 
 
+class ReturnInterrupt(RuntimeError):
+    """Recoverable operator interlock. Never re-start a trajectory automatically."""
+
+
 def read_return_input(leader, last):
     if leader.goal is not None or leader.decoder.locked:
         raise RuntimeError("Unlock the leader before returning")
     sample = leader.read()  # Monitor the switch without actuating any leader joint.
     before, after = last["button_raw"], sample["button_raw"]
-    if (before is None) != (after is None) or before is not None and level(before) != level(after):
-        raise RuntimeError("Leader button changed during return")
+    if (before is None) != (after is None):
+        raise RuntimeError("Leader button identity changed during return")
+    if after is not None and level(after) == 180:
+        raise ReturnInterrupt("Leader button changed during return")
+    return sample
+
+
+def return_epoch(motion):
+    return tuple(v.value for v in motion.interrupts.values())
+
+
+def return_blocked(motion):
+    return return_epoch(motion) != tuple(v.value for v in motion.ack.values())
+
+
+class ReturnGuard:
+    """Each worker owns one interrupt generation. Only a new PARK may acknowledge it."""
+
+    def __init__(self, motion, side):
+        self.motion = motion
+        self.counter = motion.interrupts[side]
+        self.epoch = return_epoch(motion)
+        self.count = 0
+        self.bad = False
+        self.last = None
+
+    def check(self, leader, last, st, actual):
+        reason = None
+        try:
+            s = read_return_input(leader, last)
+        except ReturnInterrupt:
+            reason = "button"
+            st["button"] = "locked"
+        except Gap:
+            reason = "feedback"
+            st["button"] = "missing"
+        else:
+            st["button"] = "off" if s["button_raw"] is None else "unlocked"
+        if reason:
+            if not self.bad:
+                self.counter.value += 1
+            self.bad = True
+            st["return_reason"] = reason
+        else:
+            self.bad = False
+        epoch = return_epoch(self.motion)
+        if epoch != self.epoch:
+            self.count, self.last = 0, None
+            self.epoch = epoch
+        if not return_blocked(self.motion) and not reason:
+            return True
+        ParkTrajectory.check_tracking(actual, st["command"])
+        if reason:
+            self.count, self.last = 0, None
+        else:
+            current = (s["source_id"], s["timestamp_ns"], st["yam"]["sequence"])
+            if not 0 <= time.time_ns() - current[1] < 100_000_000:
+                raise RuntimeError("Expired return input")
+            if self.last is not None and (not all(a > b for a,b in zip(current, self.last))
+                                          or current[1] - self.last[1] >= 100_000_000):
+                self.count = 0
+            self.count += 1
+            self.last = current
+        st.update(state="return_wait", at_entry=False, return_epoch=epoch,
+                  return_ready=self.count >= 3)
+        return False
 
 
 def resume_veto(motion):
     return motion and motion.resume.value and motion.veto.value == motion.resume.value
+
+
+def startup_capture(leader, stopping, *, first=False, monitor=None):
+    """Retry transient missing frames only. Never accept a cached or moving input."""
+    end = time.monotonic() + 0.5
+    retry = False
+    while True:
+        if stopping():
+            raise RuntimeError("Cancelled during alignment")
+        if monitor:
+            monitor()
+        try:
+            sample = leader.read() if first and not retry else stable(leader)
+        except Gap:
+            retry = True
+            if time.monotonic() >= end:
+                raise
+            continue
+        if retry:
+            if time.monotonic() >= end:
+                raise Gap([])
+            leader.stats["startup_recoveries"] = leader.stats.get("startup_recoveries", 0) + 1
+        if stopping():
+            raise RuntimeError("Cancelled during alignment")
+        return sample
 
 
 def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, parent):
@@ -145,7 +238,7 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
         if not powered.is_set():
             if identity(cfg)[1] != channel:
                 raise RuntimeError("CAN identity changed before enable")
-            aligned(cfg, stable(leader))
+            aligned(cfg, startup_capture(leader, stopping))
             if stopping() or STOP.exists():
                 raise RuntimeError("Start cancelled")
             powered.set()
@@ -163,22 +256,23 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
         ready_can(channel)
         leader = Leader(cfg["port"], cfg["button"])
         st = leader.stats
-        aligned(cfg, stable(leader))
+        aligned(cfg, startup_capture(leader, stopping))
         st.update(state="calibrating", tested=[], lock_cycles=0, parked=False)
         pipe.send(st)
         robot = get_yam_robot(channel=channel, zero_gravity_mode=False, enable_auto_recovery=False,
                               folded_reference_rad=matrix.follower_reference)
         seed = read_yam(robot, st)
         control = FollowerTarget(matrix, seed)
-        aligned(cfg, stable(leader))
+        aligned(cfg, startup_capture(leader, stopping, monitor=lambda: read_yam(robot, st)))
         ready.set()
         while not stopping() and not run.wait(0.02):
             read_yam(robot, st)
         if not stopping():
-            aligned(cfg, stable(leader))
+            aligned(cfg, startup_capture(leader, stopping, monitor=lambda: read_yam(robot, st)))
         entry = read_yam(robot, st)
         motion = getattr(pause, "motion", None)
         path = None
+        park_guard = None
         checker = None
         request_seen = released = 0
 
@@ -198,20 +292,26 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
                     raise RuntimeError(
                         "Input fault while returning; stopping without further motion"
                     )
-                if path is None:
-                    # A return must never supply missing commissioning evidence.
+                if park_guard is None:
                     if trial:
                         st["ready_before_return"] = confirmed(st, cfg["button"])
-                    verify_identity()
-                read_return_input(leader, control.last)
-                actual = read_yam(robot, st)
-                now = time.monotonic()
-                if path is None:
-                    path = ParkTrajectory(matrix, entry, actual, st["command"], now)
-                q, arrived = path.tick(actual, st["yam"]["sequence"], now)
-                if not stopping() and not pause.is_set():
-                    robot.command_joint_pos(np.asarray(q, dtype=float))
-                    st.update(state="parking", command=q, at_entry=arrived)
+                    park_guard = ReturnGuard(motion, side)
+                if not park_guard.check(leader, control.last, st, actual):
+                    path = None
+                    st["ready_before_return"] = False
+                    read_yam(robot, st)
+                else:
+                    if path is None:
+                        verify_identity()
+                    actual = read_yam(robot, st)
+                    now = time.monotonic()
+                    if path is None:
+                        path = ParkTrajectory(matrix, entry, actual, st["command"], now)
+                    q, arrived = path.tick(actual, st["yam"]["sequence"], now)
+                    if not stopping() and not pause.is_set() and not return_blocked(motion):
+                        robot.command_joint_pos(np.asarray(q, dtype=float))
+                        st.update(state="parking", command=q, at_entry=arrived,
+                                  return_epoch=park_guard.epoch, return_ready=False)
             elif motion and not trial and (
                 pause.is_set()
                 or checker is not None
@@ -273,7 +373,9 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
                 time.sleep(0.02)
             else:
                 try:
-                    sample = leader.read()
+                    sample = (leader.read() if control.last else
+                              startup_capture(leader, stopping, first=True,
+                                              monitor=lambda: read_yam(robot, st)))
                     if not control.last:
                         aligned(cfg, sample)
                         if "follower_reference_deg" in cfg:
@@ -289,6 +391,7 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
                         or (motion and motion.park.is_set())
                     ):
                         continue
+                    recovering = control.gap is not None
                     q = control.step(sample, leader.apply_button, time.monotonic())
                     if (
                         q is not None
@@ -309,7 +412,10 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
                         ):
                             continue
                         robot.command_joint_pos(np.asarray(q, dtype=float))
-                        st.update(state="running", limited_axes=control.limited, command=q)
+                        if recovering:
+                            st["recovered"] = st.get("recovered", 0) + 1
+                        st.update(state="running", limited_axes=control.limited, command=q,
+                                  lag_deg=control.lag_deg, jaw_request=control.jaw_request)
                         if evidence:
                             evidence.observe(
                                 sample, q, actual, st["yam"]["sequence"], leader.decoder.locked
@@ -337,7 +443,7 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
                         pause.set()
             if time.monotonic() >= due:
                 pipe.send(st)
-                due = time.monotonic() + 0.15
+                due = time.monotonic() + (0.05 if st["state"] == "return_wait" else 0.15)
     except BaseException as exc:
         st.update(state="error", error=str(exc) or type(exc).__name__)
         log(side, st["error"], file=sys.stderr, flush=True)
@@ -519,11 +625,14 @@ def start(mode, selected, config, *, expected_channels=None, recalibrate=False):
                 raise RuntimeError("CAN identity changed after preflight")
             if trial:
                 with contextlib.closing(Leader(cfg["port"], cfg["button"])) as leader:
-                    aligned(pending[side], stable(leader))
+                    aligned(pending[side], startup_capture(leader, STOP.exists))
             require_fold(pending[side], channels[side])
         if trial:
             for side, cfg in selected.items():
-                config[side].pop("verified", None)
+                original = config[side]
+                if original.get("verified") == digest(original):
+                    save(STATE / f"accepted-{side}.json", original)
+                original.pop("verified", None)
                 cfg.pop("verified", None)
             save(CONFIG, config)
             # The candidate lives only in the running trial. Commit it with PASS.
@@ -548,6 +657,8 @@ def supervise(mode, selected, channels, trial, config):
         commands = ActionToken(lambda message: log(message, flush=True))
         motion = SimpleNamespace(
             park=Flag(ctx),
+            interrupts={s: ctx.RawValue("I", 0) for s in selected},
+            ack={s: ctx.RawValue("I", 0) for s in selected},
             resume=ctx.RawValue("I", 0),
             commit=ctx.RawValue("I", 0),
             release=ctx.RawValue("I", 0),
@@ -557,6 +668,7 @@ def supervise(mode, selected, channels, trial, config):
     next_resume = 0
     resume_deadline = 0.0
     completed_park = False
+    waiting_epoch = None
     recovery_latched = False
 
     def interrupt(*args):
@@ -635,7 +747,19 @@ def supervise(mode, selected, channels, trial, config):
                 if motion.park.is_set():
                     if pause.is_set():
                         raise RuntimeError("Return interrupted by an input fault")
-                    if all(s.get("at_entry") and s["state"] == "parking" for s in stats.values()):
+                    epoch = return_epoch(motion)
+                    if return_blocked(motion):
+                        if epoch != waiting_epoch:
+                            commands.offer(None)
+                            waiting_epoch = epoch
+                            log("ET_PARK_WAIT", flush=True)
+                        if all(s["state"] == "return_wait" and s.get("return_ready")
+                               and s.get("return_epoch") == epoch
+                               and 0 <= time.monotonic_ns()-s["yam"]["monotonic_ns"] < 300_000_000
+                               for s in stats.values()):
+                            offer = "park"
+                    elif all(s.get("at_entry") and s["state"] == "parking"
+                             and s.get("return_epoch", epoch) == epoch for s in stats.values()):
                         completed_park = True
                         break
                 elif motion.resume.value:
@@ -691,6 +815,13 @@ def supervise(mode, selected, channels, trial, config):
                     and not stop.is_set()
                     and not STOP.exists()
                 ):
+                    if motion.park.is_set():
+                        if not waiting_epoch or waiting_epoch != return_epoch(motion):
+                            log("ET_PARK_WAIT", flush=True)
+                            continue
+                        for ack, value in zip(motion.ack.values(), waiting_epoch):
+                            ack.value = value
+                        waiting_epoch = None
                     motion.park.set()
                     log("ET_PARKING", flush=True)
                 elif (
@@ -727,9 +858,9 @@ def supervise(mode, selected, channels, trial, config):
                             flush=True,
                         )
                 if motion and motion.park.is_set():
-                    state = "parking"
+                    state = "return_wait" if return_blocked(motion) else "parking"
                 report(mode, state, stats)
-                due = time.monotonic() + (0.50 if trial else 0.20)
+                due = time.monotonic() + (0.10 if state == "return_wait" else 0.20)
             time.sleep(0.025)
     except BaseException:
         failed = True

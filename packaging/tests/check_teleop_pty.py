@@ -12,6 +12,7 @@ def main():
     opt=argparse.ArgumentParser(description=__doc__)
     opt.add_argument("kit",type=Path)
     opt.add_argument("images",type=Path)
+    opt.add_argument("--interrupt-return",action="store_true",help="Simulate a suspended return and require a second operator confirmation")
     args=opt.parse_args()
     root=args.kit.resolve()
     args.images.mkdir(parents=True,exist_ok=True)
@@ -21,6 +22,8 @@ def main():
     with ExitStack() as stack:
         stack.callback(case.doCleanups)
         case.setUp()
+        if args.interrupt_return:
+            (case.root/'interrupt').touch()
         # Fail closed if the script is not the no-I/O simulator.
         assert wizard.RUNTIME.parent==case.root and (wizard.RUNTIME/"evt.py").read_text()==test_operator.FAKE
         stack.enter_context(patch.object(support,'STATE',case.root))
@@ -79,11 +82,20 @@ def main():
             assert not p.is_checked('#wcontrolConfirm')
             p.check('#wcontrolConfirm')
             p.click('#wpark')
+            if args.interrupt_return:
+                p.locator("#wpark:visible").filter(has_text="继续回位").wait_for()
+                assert not p.is_checked('#wcontrolConfirm')
+                assert p.is_disabled('#wpark')
+                capture('return-confirm')
+                assert srv.wizard.status()['state']=='return_wait'
+                assert posts.count('park')==1
+                p.check('#wcontrolConfirm')
+                p.click('#wpark')
             p.wait_for_selector('#sessionStrip',state='hidden')
             end=srv.wizard.status()
             assert end['state']=='done' and end['parked'] and not end['active'],end
             assert not errors,errors
-            assert posts==['restart','answer','resume','park'],posts
+            assert posts==['restart','answer','resume','park']+(['park'] if args.interrupt_return else []),posts
             print('PASS Chrome -> loopback -> PTY, requests',posts,'parked',end['parked'])
         except Exception:
             print('errors',errors,'requests',posts,'state',srv.wizard.status()['state'])

@@ -675,6 +675,8 @@ class TestRegression(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(RuntimeError, "failed trial"):
                     session.start("trial", pair, pair)
+            saved = json.loads((Path(t)/"accepted-left.json").read_text())
+            self.assertEqual(saved["verified"], digest(saved))
             self.assertNotIn("verified", json.loads(path.read_text())["left"])
             self.assertNotIn("follower_reference_deg", json.loads(path.read_text())["left"])
 
