@@ -405,7 +405,7 @@ class TestSupervisor(unittest.TestCase):
 
         ref = [-1.13, 0.05, 0.14, -4.47, 1.65, 0.69]
         original = dict(left=dict(DEFAULT, side="left"), right=dict(DEFAULT, side="right"))
-        pending = dict(left=dict(original["left"], follower_reference_deg=ref))
+        pending = dict(left=dict(original["left"], follower_reference_deg=ref, reference_deg=[6, 0, 0, 0, -5, 0]))
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "pair.json"
             save(path, original)
@@ -422,6 +422,7 @@ class TestSupervisor(unittest.TestCase):
             saved = json.loads(path.read_text())
             self.assertEqual(saved["right"], dict(DEFAULT, side="right"))
             self.assertEqual(saved["left"]["follower_reference_deg"], ref)
+            self.assertEqual(saved["left"]["reference_deg"], [6, 0, 0, 0, -5, 0])
             self.assertEqual(mapping(saved["left"], False).follower_reference, list(map(math.radians, ref)))
 
     def test_disable_checks_state(self):
@@ -530,12 +531,63 @@ class TestRegression(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     mapping(dict(DEFAULT, follower_reference_deg=ref), True)
 
-    def test_trial_requires_fresh_aligned_pose_before_enable_offer(self):
+    def test_attended_leader_rebase_is_preview_only(self):
+        import session
+
+        old = [4.9, .2, .5, 0., -5.1, -1.7]
+        current = [-1.5, .1, .4, -.4, .1, 0., -.5]
+        cfg = dict(DEFAULT, side="right", button="latching", reference_deg=old[:])
+        obs = dict(sample(1), angles_deg=current, position=list(map(math.radians, current)))
+        with self.assertRaises(ValueError):
+            aligned(cfg, obs)
+        with tempfile.TemporaryDirectory() as td, (
+            patch.object(session, "STOP", Path(td) / "STOP")
+        ), patch.object(session, "stable", return_value=obs), patch.object(
+            session, "disabled_yam_snapshot", return_value=([0]*7, [28]*7)
+        ), patch("builtins.print"):
+            candidate = session.align_start(cfg, object(), "test", trial=True)
+        self.assertEqual(candidate["reference_deg"], current[:6])
+        self.assertEqual(cfg["reference_deg"], old)
+        self.assertNotIn("follower_reference_deg", cfg)
+        for k in ("grip_deg","signs","order","button","port","can_serial"):
+            self.assertEqual(candidate[k], cfg[k])
+        aligned(candidate, obs)
+        target = FollowerTarget(mapping(candidate, True), [0]*7)
+        obs["timestamp_ns"] = time.time_ns()
+        target.engage(obs, [0]*7)
+        self.assertEqual(target.mapping.map_position(obs["position"])[:6], [0]*6)
+        with self.assertRaises(ValueError):
+            aligned(candidate, dict(obs, angles_deg=old+[0]))
+
+    def test_trial_refuses_move_after_confirming_reference(self):
+        import session
+        cfg = dict(DEFAULT, side="right")
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(session, "STATE", Path(directory)),
+            patch.object(session, "STOP", Path(directory)/"STOP"),
+            patch.object(session, "identity", return_value=("fake","can0")),
+            patch.object(session, "ready_can"),
+            patch.object(session, "Leader"),
+            patch.object(session, "stable", side_effect=[sample(1, .2), sample(2)]),
+            patch.object(session, "disabled_yam_snapshot", return_value=([0]*7,[28]*7)),
+            patch.object(session.sys.stdin, "isatty", return_value=True),
+            patch("builtins.input", return_value="ENABLE"),
+            patch("builtins.print"),
+            patch.object(session, "save") as save_config,
+            patch.object(session, "supervise") as run,
+        ):
+            with self.assertRaisesRegex(ValueError, "ID 0"):
+                session.start("trial", {"right": cfg}, {"right": cfg})
+            save_config.assert_not_called()
+            run.assert_not_called()
+
+    def test_trial_requires_closed_handle_and_fresh_feedback(self):
         import session
         from equipment import UnsteadyCapture
 
         cfg = dict(DEFAULT, reference_deg=[0, 0, 0, 0, 2.4, 0], follower_reference_deg=[0] * 6)
-        wrong = dict(angles_deg=[0, 0, 0, 0, -1.3, 0, 0], button_raw=None)
+        wrong = dict(angles_deg=[0, 0, 0, 0, -1.3, 0, 10], button_raw=None)
         correct = dict(angles_deg=cfg["reference_deg"] + [0], button_raw=None)
         follower_wrong = [0, 0, 0, -4.43, 0, 0, 4]
         with (
@@ -554,9 +606,9 @@ class TestRegression(unittest.TestCase):
             self.assertEqual(read.call_count, 6)
             ask.assert_not_called()
         messages = [call.args[0] for call in output.call_args_list]
-        row = json.loads(messages[1].split(" ", 1)[1])["rows"][4]
-        self.assertAlmostEqual(row["delta"], -3.7)
-        self.assertTrue(row["outside"])
+        first = json.loads(messages[1].split(" ", 1)[1])
+        self.assertTrue(first["close"])
+        self.assertFalse(first["rows"][4]["outside"])
         self.assertEqual(messages[2:4], ["ET_ALIGN_WAIT feedback", "ET_ALIGN_WAIT steady"])
         follower, hot = (json.loads(message.split(" ", 1)[1]) for message in messages[4:] if message.startswith("ET_ALIGN "))
         self.assertTrue(follower["follower"])

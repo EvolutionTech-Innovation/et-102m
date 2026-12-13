@@ -409,7 +409,11 @@ def align_start(cfg, leader, channel, *, trial):
     """Verify both starting poses before offering attended enable."""
     deadline = time.monotonic() + 45
     last_error = None
-    print("Align the leader with its paired pose. Hold still with the handle fully closed.", flush=True)
+    if trial:
+        print("Fold and align both arms. Hold still, close the handle and release hold. "
+              "ENABLE confirms the displayed leader pose for this trial. PASS saves it.", flush=True)
+    else:
+        print("Align the leader with its paired pose. Hold still with the handle fully closed.", flush=True)
     while time.monotonic() < deadline:
         if STOP.exists():
             raise RuntimeError("Cancelled")
@@ -422,11 +426,15 @@ def align_start(cfg, leader, channel, *, trial):
             last_error = exc
             print("ET_ALIGN_WAIT feedback", flush=True)
         else:
+            # Only finite complete feedback may supply a candidate.
+            candidate = dict(cfg, reference_deg=vector(sample["angles_deg"])[:6]) if trial else cfg
             try:
-                aligned(cfg, sample)
+                # The attended trial measures a new leader frame. The old pairing
+                # still owns the port, hand curve, switch, axis order and signs.
+                aligned(candidate, sample)
             except ValueError as exc:
                 last_error = exc
-                rows = pose_rows(cfg["reference_deg"], sample["angles_deg"])
+                rows = pose_rows(candidate["reference_deg"], sample["angles_deg"])
                 grip = abs(sample["angles_deg"][6] - cfg["grip_deg"][0]) > 2
                 print("ET_ALIGN " + json.dumps(dict(rows=rows, close=grip, side=cfg.get("side"))), flush=True)
             else:
@@ -441,9 +449,11 @@ def align_start(cfg, leader, channel, *, trial):
                 else:
                     if ref is not None:
                         if trial:
-                            mapping(dict(cfg, follower_reference_deg=ref), True)
+                            candidate["follower_reference_deg"] = ref
+                            mapping(candidate, True)
+                            log("Leader trial reference (degrees)", candidate["reference_deg"], flush=True)
                             log("YAM folded reference (degrees)", [round(x, 2) for x in ref], flush=True)
-                        return ref
+                        return candidate
                     axes = ", ".join(f"J{i + 1} {r['actual']:+.2f}°"
                                      for i, r in enumerate(rows) if r["outside"])
                     last_error = f"YAM joint deviation: {axes or 'none'}. Peak temperature: {peak}°C."
@@ -488,9 +498,7 @@ def start(mode, selected, config, *, expected_channels=None, recalibrate=False):
                 preview = dict(cfg)
                 if recalibrate:
                     preview.pop("follower_reference_deg", None)
-                ref = align_start(preview, leader, ch, trial=trial)
-                if trial:
-                    pending[side] = ref
+                pending[side] = align_start(preview, leader, ch, trial=trial)
             log(side, cfg["port"], ch, cfg["can_serial"], cfg["button"])
         log("PHYSICAL START. Standard YAM, linear 4310 gripper only. Grippers WILL cycle.")
         log(
@@ -509,16 +517,19 @@ def start(mode, selected, config, *, expected_channels=None, recalibrate=False):
         for side, cfg in selected.items():
             if identity(cfg)[1] != channels[side]:
                 raise RuntimeError("CAN identity changed after preflight")
-            check = dict(cfg, follower_reference_deg=pending[side]) if trial else cfg
-            require_fold(check, channels[side])
+            if trial:
+                with contextlib.closing(Leader(cfg["port"], cfg["button"])) as leader:
+                    aligned(pending[side], stable(leader))
+            require_fold(pending[side], channels[side])
         if trial:
             for side, cfg in selected.items():
                 config[side].pop("verified", None)
                 cfg.pop("verified", None)
             save(CONFIG, config)
             # The candidate lives only in the running trial. Commit it with PASS.
-            selected = {side: dict(cfg, follower_reference_deg=pending[side])
-                        for side, cfg in selected.items()}
+            for preview in pending.values():
+                preview.pop("verified", None)
+            selected = pending
         supervise(mode, selected, channels, trial, config)
 
 

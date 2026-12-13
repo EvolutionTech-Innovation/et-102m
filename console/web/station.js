@@ -140,7 +140,7 @@
    open:T('3 / 4   Open the handle fully.','3 / 4   将手柄完全张开。'),
    reclose:T('4 / 4   Close the handle again.','4 / 4   再次完全合拢手柄。'),
    save:T('Type '+s+' to replace this side’s pairing. A new trial will be required.','输入 '+s+' 保存并替换这一侧的配对。保存后须重新试动。'),
-   enable:(state?.action==='trial'?T('Full travel and normal speed. Start with small movements. ','试动采用正式行程和速度，请先小幅操作。'):'')+T('Check the actual devices below. Clear all motion paths and both grippers. A trained operator must be at the physical stop. Type ENABLE to apply power and cycle the gripper(s).','逐项核对下方实际设备。现场人员守在实体急停旁，确认运动范围和夹爪清空。输入 ENABLE 后会使能电机，夹爪将自动开合。'),
+   enable:(state?.action==='trial'?T('Confirm both arms are folded and aligned. ENABLE uses the displayed leader pose for this trial. Start with small movements. ','请确认主从臂已摆正对齐。ENABLE 将按下方主臂实测角度开始本次试动，先小幅操作。'):'')+T('Check the actual devices below. Clear all motion paths and both grippers. A trained operator must be at the physical stop. Type ENABLE to apply power and cycle the gripper(s).','逐项核对下方实际设备。现场人员守在实体急停旁，确认运动范围和夹爪清空。输入 ENABLE 后会使能电机，夹爪将自动开合。'),
    pass:T('Confirm the correct side, all directions, full grip movement, hold if fitted, and torque off. Type PASS only after verifying the physical result. Otherwise cancel.','现场确认左右、各轴方向、夹爪开合、悬停（如有）及停机卸力。全部符合才输入 PASS，否则取消。')
   })[key]||'';
  }
@@ -190,7 +190,7 @@
   put('wexplain',(tip?tip+' ':'')+({
    pair:T('Use the labels on the hardware. You will capture four handle positions without changing motor zeros.','按实物标签选择接口。接下来采集四次手柄位置，不写电机零点。'),
    check:T('Read inputs for 15 s. Check directions. If fitted, tap twice, 2 s apart. No YAM commands.','只读 15 秒。核对各轴方向。有悬停按钮时请短按两次，间隔 2 秒。不会启动 YAM。'),
-   trial:T('Full travel and speed as in daily use. Begin with small movements. Fold and support both arms. ENABLE cycles the gripper and revokes prior approval. PASS saves the calibration and switch type.','与正式遥操相同行程和速度，请先小幅试动。主从臂对齐回折并托稳，手柄合拢。ENABLE 后夹爪全程开合，上次验收失效。PASS 后保存标定和按钮类型。'),
+   trial:T('Fold, align and support both arms. The current leader pose sets the trial reference. Begin with small movements. ENABLE cycles the gripper and revokes prior approval. PASS saves the calibration and switch type.','请将主从臂摆正对齐、托稳并合拢手柄。以当前主臂姿态标定，先小幅试动。ENABLE 后夹爪全程开合，上次验收失效。PASS 后保存标定和按钮类型。'),
    restart:T('Check the selected pairs and restore their CAN links if needed. Ubuntu may ask for permission. Type ENABLE only after the checks. The grippers will cycle.','先检查所选配对，必要时尝试恢复已配对的 CAN 连接，Ubuntu 可能请求授权。检查通过后需输入 ENABLE，夹爪会自动开合。'),
    run:T('The controller checks calibration and hardware before asking for ENABLE. A full gripper cycle follows confirmation.','控制器会先核对标定与硬件。通过后需手动输入 ENABLE，夹爪会全程开合。')
   })[act]);
@@ -266,7 +266,7 @@
    'Hold the leader still and release the hold button. Follower remains off.',
    '请托稳主臂并松开悬停按钮。从臂保持未使能。'):T(
    'Return the highlighted joints to their paired angles. Close the handle and hold still. Follower remains off.',
-   '请将高亮关节调回配对角度，合拢手柄并保持稳定。从臂保持未使能。');
+   st.action==='trial'?'请摆正主从臂，合拢手柄、解除悬停并保持稳定。':'请将高亮关节调回配对角度，合拢手柄并保持稳定。从臂保持未使能。');
   put('wstep',!active()?(switchResult(st)||ended):pr?promptText(key):checking?(alignment?.side?sideLabel(alignment.side)+' · ':'')+instruction:align||warning||underway);
   const rows=alignment?.rows||[];
   set('walign',!!rows.length);
@@ -292,6 +292,8 @@
     T(st.error,'回位未得到确认，请现场核实手臂位置与供电。'):st.error;
   const detail=follower?T('YAM peak temperature ','YAM 从臂最高温度 ')+alignment.peak_temp+'°C':alignment?.close?
    T('Handle is open. Close it fully.','手柄未合拢，请完全合拢。'):'';
+  const leaderLine=lines.find(x=>x.startsWith('Leader trial reference (degrees) '));
+  if(key==='enable'&&leaderLine)last.push(leaderLine.replace('Leader trial reference (degrees)',T('Leader J1–J6 (°)','主臂 J1–J6 实测基准（°）')));
   const refLine=lines.find(x=>x.startsWith('YAM folded reference (degrees) '));
   if(key==='enable'&&refLine)last.push(refLine.replace('YAM folded reference (degrees)',T('YAM reference (°)','本侧 YAM 回折基准（°）')));
   const cause=st.state==='error'||hot?[...lines].reverse().find(x=>/YAM (temperature|folded pose|thermal guard) \//.test(x)):'';
