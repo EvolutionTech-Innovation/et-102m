@@ -71,7 +71,7 @@
  function checkFeedback(){
   validUntil=-Infinity;
   const snap=sessionSnapshot();
-  if(!active()||!isRun(state.action)||!fresh(snap)||!['paused','running'].includes(state.state)||
+  if(!active()||(!isRun(state.action)&&state.action!=='trial')||!fresh(snap)||!['paused','running'].includes(state.state)||
      snap.state!==state.state||snap.timestamp<state.started)return;
   if(owner!==state.id){owner=state.id;telemetry.clear()}
   const sides=Object.keys(snap.sides||{});
@@ -96,11 +96,13 @@
  const feedbackCurrent=()=>fresh(sessionSnapshot())&&performance.now()<validUntil;
  // A motion confirmation belongs to one server offer and one supervised session.
  function offer(){
-  if(!daily()||document.hidden||!active()||!state.id||!isRun(state.action)||state.prompt||
+  const trial=state?.action==='trial'&&state.control==='park'&&here()&&!daily()&&['left','right'].includes(state.side);
+  if(!(trial||daily()&&isRun(state?.action))||document.hidden||!active()||!state.id||state.prompt||
      !dev?.installed||dev.inspection||busy||!token||!/^[0-9a-f]{32}$/i.test(state.control_nonce||''))return '';
   const snap=sessionSnapshot(),op=state.control;
   const expected=op==='park'?'running':op==='resume'?'paused':'';
   if(!expected||!feedbackCurrent()||snap.timestamp<state.started||state.state!==expected||snap.state!==expected)return '';
+  if(trial&&!['off','unlocked'].includes(snap.sides?.[state.side]?.button))return '';
   const key=[state.id,op,state.control_nonce].join('/');
   return key===consumedKey?'':key;
  }
@@ -117,7 +119,9 @@
    const available=!!key&&op===state.control;
    set('w'+op,available);$('w'+op).disabled=!available||!$('wcontrolConfirm').checked;
   }
-  if(key)put('wcontrolHint',state.control==='park'?
+  if(key)put('wcontrolHint',state.action==='trial'?
+   T('Return this YAM to its starting pose, then release torque. Ensure support at the destination. Clear the path and jaw. No obstacle detection. Keep the leader still.','本侧 YAM 回到本轮起始姿态，随后卸力。确认终点有可靠支撑，清空路径和夹爪。无自动避障，保持主臂不动。'):
+   state.control==='park'?
    T('Release leader hold first. Keep clear of buttons during the return. The arms return to their engagement pose with grippers unchanged, then switch off torque.','请先解除主臂悬停，回位中勿碰按键。手臂回到本轮接合姿态后停机卸力，回位时夹爪保持不动。'):
    T('Resolve the fault and realign the arms. Match the handle opening and hold button state from before the pause.','先排除故障并重新对齐主从臂。手柄开度和悬停按键状态要与暂停前一致。'));
  }
@@ -228,15 +232,17 @@
   const hasPower=st.action==='trial'||isRun(st.action);
   const snap=sessionSnapshot();
   const held=st.state==='paused'||(st.state==='running'&&['paused','gap','error'].includes(snap?.state));
-  const stale=active()&&st.state==='running'&&(!fresh(snap)||snap.state!=='running'||isRun(st.action)&&!feedbackCurrent());
+  const stale=active()&&st.state==='running'&&(!fresh(snap)||snap.state!=='running'||hasPower&&!feedbackCurrent());
   const warning=held?T('Following paused. Support the arms and inspect the connection.','已暂停跟随，请托稳机械臂并排查连接。'):stale?T('Feedback interrupted. Verify the physical state now.','反馈已中断，请立即核实实机状态。'):'';
   const actual=failCount||st.state==='paused'?statusText():warning?T('Check equipment','请检查设备'):statusText();
   put('wlink',name+' · '+actual+' ↗');
   put('wtitle',name);put('wclock',pr?Math.max(0,Math.ceil(pr.expires-Date.now()/1000))+' s':'');
-  const ended=st.state==='done'&&st.parked===true?
+  const ended=st.state==='done'&&st.parked&&st.unverified_return?
+   T('Returned. Verify torque off. Trial incomplete, calibration was not saved.','已回位，请核实卸力。试动未验收，未保存标定。'):
+   st.state==='done'&&st.parked===true?
    T('Return completed. Check the final position and verify that motor torque is off.','已回到本轮接合姿态，请现场核对位置并确认电机已卸力。'):
    st.state==='error'?T('Controller stopped reporting normal progress. Verify power and inspect the log before retrying.','控制程序报错。再次操作前，请核实电源状态并查看日志。'):st.state==='cancelled'?T('Cancelled. Check the equipment before returning to work.','已取消，请核实设备状态。'):st.action==='pair'?T('Pairing saved. Check input, then run a guided trial.','配对已保存，接下来请检查主臂，再做单臂试动。'):st.action==='check'?T('Input check finished. Review the results in Diagnostics.','读取结束，请在诊断中复核结果。'):st.action==='trial'?T('Trial completed. Check the approved pairing below.','试动结束，请核对下方验收状态。'):T('Session ended. Verify torque is off.','会话已结束，请现场确认已经卸力。');
-  const underway=st.state==='parking'?T('Returning to the engagement pose. Keep clear and leave the hold button untouched.','正在回到本轮接合姿态，请远离运动范围，勿碰悬停按键。'):st.state==='resuming'?T('Waiting for confirmation from the controller. Stay clear.','等待控制器确认恢复，请远离运动范围。'):st.state==='stopping'?T('Waiting for shutdown. Support the arms.','等待停机，请支撑机械臂。'):st.state==='running'?(st.action==='trial'?T('Test each axis separately, then close, open and close the grip. Check hold twice if fitted. Park and support before stopping.','逐个试动各轴，夹爪完成合、开、合。有悬停时测试两次锁定和解锁。回折并支撑后再停止。'):T('Closing this tab keeps the arms active. Stop now skips the return motion.','关闭页面不会停机。直接停止会跳过回位。')):st.action==='check'?T('Support the leader. If fitted, briefly tap the hold button twice, 2 s apart.','托稳主臂。有悬停按钮时请短按两次，间隔 2 秒。'):T('Waiting for the controller. Keep clear.','等待控制器反馈，请保持距离。');
+  const underway=st.state==='parking'?T('Returning to the engagement pose. Keep clear and leave the hold button untouched.','正在回到本轮接合姿态，请远离运动范围，勿碰悬停按键。'):st.state==='resuming'?T('Waiting for confirmation from the controller. Stay clear.','等待控制器确认恢复，请远离运动范围。'):st.state==='stopping'?T('Waiting for shutdown. Support the arms.','等待停机，请支撑机械臂。'):st.state==='running'?(st.action==='trial'?T('Test each axis separately, then close, open and close the grip. Test hold twice if fitted. For acceptance, release hold and verify parked first. Confirm support and a clear path before Return and stop.','逐个试动各轴，夹爪完成合、开、合。有悬停时测试两次锁定和解锁。验收前请解除悬停并确认显示“已回折”。清空路径、确认终点支撑后选回位并停机。'):T('Closing this tab keeps the arms active. Stop now skips the return motion.','关闭页面不会停机。直接停止会跳过回位。')):st.action==='check'?T('Support the leader. If fitted, briefly tap the hold button twice, 2 s apart.','托稳主臂。有悬停按钮时请短按两次，间隔 2 秒。'):T('Waiting for the controller. Keep clear.','等待控制器反馈，请保持距离。');
   const align=st.state==='paused'&&isRun(st.action)&&!controlKey?
      T('Support the arms and check the connection. Realign the arms and restore the previous handle opening and hold button state. Resume appears after alignment is verified.',
        '请托稳机械臂、排查连接，重新对齐主从臂。将手柄开度和悬停按键恢复到暂停前的状态。控制器确认对齐后才会显示恢复按钮。'):'';
@@ -299,11 +305,12 @@
   });
   put('wevidence',active()&&!pr?samples.join(isRun(st.action)?'   /   ':'\n'):'');
   const blocking=busy||!!failCount||!ready||!!dev?.inspection||!!pr&&Date.now()/1000>=pr.expires;
-  set('wreply',!!pr); set('wanswer',saving);set('wcancel',active()&&st.action==='trial'&&!pr&&st.state!=='stopping');
+  set('wreply',!!pr); set('wanswer',saving);set('wcancel',false);
   set('wstop',active()&&st.state!=='stopping');
   set('wdiag',!pr&&st.action!=='pair'&&!!snap);
   put('wreply',key==='enable'?T('Enable on site','现场使能'):key==='save'?T('Save pairing','保存配对'):key==='pass'?T('Accept trial','验收通过'):T('Capture position','采集当前位置'));
-  const stopName=pr||!hasPower?T('Cancel','取消'):T('Stop now','直接停止');
+  const stopName=pr||!hasPower?T('Cancel','取消'):T('Stop now · no return','直接停机 · 不回位');
+  set('wfall',active()&&hasPower&&!pr);
   put('wstop',stopName);put('wquick',stopName);
   $('wanswer').placeholder=key==='save'?st.side:key==='pass'?'PASS':key==='enable'?'ENABLE':'';
   $('wreply').disabled=blocking||!pr||(saving&&input()!==$('wanswer').placeholder);

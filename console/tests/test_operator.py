@@ -110,6 +110,36 @@ class Operator(unittest.TestCase):
         self.assertFalse(any('ET_CONTROL' in line for line in s['lines']))
         return dict(action=command,id=s['id'],nonce=s['control_nonce'],value=command.upper())
 
+    def trial(self, complete=False):
+        fake=FAKE.replace('["adapt","--side","both","--run","--recover"]','["trial","--side","right"]')
+        fake=fake.replace('mode="start"', 'mode="trial"').replace('dict(left=row,right=row)', 'dict(right=row)')
+        trailer=('assert input("All joints, signs, grip, hold, left/right and shutdown verified? Type PASS. ")=="PASS"'
+                 if complete else 'print("ET_TRIAL_UNVERIFIED",flush=True)')
+        (self.root/'runtime/evt.py').write_text(fake.replace('except KeyboardInterrupt:', '    '+trailer+'\nexcept KeyboardInterrupt:'))
+        (self.root/'normal').touch()
+        sid=self.w.submit(dict(action='trial',side='right'))['id']
+        prompt=self.wait(state="prompt")["prompt"]
+        self.w.submit(dict(action="answer",id=sid,nonce=prompt["nonce"],value="ENABLE"))
+        return self.body("park")
+
+    def test_trial_return_incomplete(self):
+        park=self.trial()
+        with self.assertRaises(wizard.WizardError):
+            self.w.submit(dict(park, action="resume", value="RESUME"))
+        self.w.submit(park)
+        result=self.wait(active=False)
+        self.assertEqual('done',result['state'],result)
+        self.assertTrue(result['parked'] and result['unverified_return'])
+
+    def test_trial_return_pass_still_required(self):
+        park=self.trial(True)
+        self.w.submit(park)
+        result=self.wait(state='prompt')
+        self.assertTrue(result['parked'] and not result['unverified_return'])
+        self.assertEqual(result['prompt']['key'], 'pass')
+        self.w.submit(dict(action='answer',id=park['id'],nonce=result['prompt']['nonce'],value='PASS'))
+        self.wait(state='done')
+
     def test_no_replay_no_second_enable(self):
         self.start()
         resume=self.body('resume')

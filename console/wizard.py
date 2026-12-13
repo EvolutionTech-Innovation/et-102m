@@ -232,7 +232,7 @@ class Wizard:
         self.id = self.action = self.side = self.error = ""
         self.state = "idle"
         self.control = self.control_nonce = self.pending = ""
-        self.parked = False
+        self.parked = self.unverified_return = False
         self.active = self.cancelled = self.stopping = self.enabled = False
         self.updated = self.started = self.deadline = self.stop_at = 0.0
         self.prompt = self.child = self.master = None
@@ -258,6 +258,7 @@ class Wizard:
                 control=self.control,
                 control_nonce=self.control_nonce,
                 parked=self.parked,
+                unverified_return=self.unverified_return,
                 action=self.action,
                 side=self.side,
                 state=self.state,
@@ -351,7 +352,14 @@ class Wizard:
             if path.stat().st_size > 131072:
                 return False
             data = json.loads(path.read_text())
-            return (data.get("session") == self.id and data["mode"] == "start"
+            if self.action == "trial":
+                sides = data.get("sides", {})
+                if not isinstance(sides, dict) or set(sides) != {self.side}:
+                    return False
+                row = sides[self.side]
+                if row.get("state") != "running" or row.get("button") not in ("off", "unlocked"):
+                    return False
+            return (data.get("session") == self.id and data["mode"] == ("trial" if self.action == "trial" else "start")
                     and data["state"] == state and data["timestamp"] >= self.started
                     and 0 <= time.time()-data["timestamp"] < 1.0
                     and 0 <= time.monotonic()-data["stamp"] < 1.0)
@@ -363,7 +371,8 @@ class Wizard:
         action = body["action"]
         expected = "running" if action == "park" else "paused"
         if (not self.active or self.state != expected or self.stopping or self.cancelled
-                or self.action not in ("run", "restart") or not self.enabled or self.prompt
+                or (self.action not in ("run", "restart") and not (self.action == "trial" and action == "park" and self.side in SIDES))
+                or not self.enabled or self.prompt
                 or body["id"] != self.id or self.child is None or self.child.poll() is not None
                 or not self.control_nonce or self.control != action or self.pending
                 or body["nonce"] != self.control_nonce or body["value"] != action.upper()
@@ -410,14 +419,22 @@ class Wizard:
                     return True
             self.state = "aligning"
             return True
+        if part == "ET_TRIAL_UNVERIFIED":
+            if self.action == "trial" and self.parked and self.state == "parking":
+                self.unverified_return = True
+                self.waiting.clear()
+                self.lines.append("Returned without accepting trial. 已回位，试动未验收。")
+            return True
         if not part.startswith(("ET_CONTROL ", "ET_PARK", "ET_RESUM", "ET_REJECT")):
             return False
         if (self.stopping or self.cancelled or self.closing or not self.enabled
-                or self.action not in ("run", "restart")):
+                or self.action not in ("run", "restart", "trial")):
             return True
         match = re.fullmatch(r"ET_CONTROL (park|resume) ([a-f0-9]{32})", part)
         if match:
             action, token = match.groups()
+            if self.action == "trial" and action != "park":
+                return True
             if self.pending and self.pending == action:
                 # A changed offer supersedes a queued request that did not match.
                 self.pending = ""
@@ -453,6 +470,17 @@ class Wizard:
             with contextlib.suppress(ProcessLookupError):
                 self.child.send_signal(signal.SIGINT)
 
+    def _decline_pass(self):
+        # Only the exact, post-shutdown PASS prompt reaches this branch. A
+        # second SIGINT can race the terminal's transition into input().
+        # An empty line is an explicit rejection and cannot accept a trial.
+        try:
+            if self.master is not None and os.write(self.master, b"\n") == 1:
+                return
+        except OSError:
+            pass
+        self._signal()
+
     def _stop(self, cancel):
         # Only signal our own CLI. Never create a global STOP file that
         # could affect an unrelated independently operated controller.
@@ -466,7 +494,10 @@ class Wizard:
         if not self.stopping or pass_prompt:
             self.stopping = True
             self.stop_at = _clock()
-            self._signal()
+            if pass_prompt:
+                self._decline_pass()
+            else:
+                self._signal()
 
     def _expire(self):
         self.error = "Prompt expired. Start a new attended session."
@@ -497,7 +528,10 @@ class Wizard:
             return
         self.tail = ""
         if self.cancelled or self.closing:
-            self._signal()
+            if key == "pass":
+                self._decline_pass()
+            else:
+                self._signal()
             return
         if key == "pass":
             # The native supervisor has completed its worker shutdown before

@@ -1,5 +1,5 @@
 ET-102M Official Edition — Terms for Evolution Tech Proprietary Material
-Effective for packages marked 1.0.0 RC12. Copyright 2026 Evolution Tech.
+Effective for packages marked 1.0.0 RC13. Copyright 2026 Evolution Tech.
 
 You may download and install the official package without an account.
 Evolution Tech permits use of the new Evolution Tech leader preview imagery
@@ -22,7 +22,7 @@ runtime/LICENSE, runtime/vendor/I2RT-LICENSE, and the package copyright
 file for those terms. I2RT YAM-derived material retains its MIT terms.
 
 中文版
-适用于 1.0.0 RC12 软件包。
+适用于 1.0.0 RC13 软件包。
 无需账号即可下载安装包。新发布的自然选择主臂预览图可在官方程序中用于
 非商用试用。通过自然选择或授权经销商购买正版 ET-102M 的客户，可在
 官方程序中使用这些素材，配合其购得的设备开展收费数采、公司内部生产

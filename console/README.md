@@ -1,6 +1,6 @@
 # Evolution Tech ET-102M
 
-**6+1 DoF HD leader arm · Local YAM control · 1.0.0-rc12**
+**6+1 DoF HD leader arm · Local YAM control · 1.0.0-rc13**
 
 The teleoperation software is Apache-2.0. See ET-102M-Terms.txt for the official edition terms and NOTICE for third-party notices and asset terms. Ubuntu desktop users can open ET-102M from Applications and skip the ZIP installation below. Each physical pair needs a witnessed trial. Simulation alone cannot validate the wiring, directions, gripper travel or shutdown of your unit.
 
@@ -37,12 +37,12 @@ Keep the terminal open. Choose **YAM control** at the address it prints, normall
 
 1. Stop recording and other controllers. Support the arms. Disconnect power and USB before handling connectors. Label each side. Follow [connection checks](web/index.html#test) to verify SocketCAN at 1 Mbit/s. Recheck after a reboot or reconnection.
 2. With YAM off and the leader powered, open **YAM → Pair & calibrate**. Match the side, leader USB path, YAM adapter serial and hold button. Capture four handle positions. Type the requested `left` or `right` to save. Run **Check input** for 15 seconds. Resolve missing replies or incorrect sides first.
-3. Follow the [guided trial](web/index.html#pair) on one side at a time. Prepare YAM per its manual. Clear the workspace and verify the devices before entering `ENABLE` and clicking **Enable on site**. Test each direction, grip and hold if fitted. Park, support and stop. Enter `PASS` only after checking the physical result and confirming torque is off. Repeat after pairing again.
+3. Follow the [guided trial](web/index.html#pair) on one side at a time. Prepare YAM per its manual. Clear the workspace and verify the devices before entering `ENABLE` and clicking **Enable on site**. Test each direction, grip and hold if fitted. Confirm all tested axes, grip, hold and the supported folded pose before choosing **Return and stop**. A return alone does not qualify as a passed trial. Enter `PASS` only after checking the physical result and confirming torque is off. Repeat after pairing again.
 4. For [daily use](web/index.html#daily), choose **YAM → Teleoperation → Start / recover**, select the verified sides, confirm readiness and click **Check before enabling**. Recheck the labels before each enable. Wait for **Following**. During operation use **Diagnostics → Controller → Live** to view status without a second serial reader.
 
 ## Stop before exiting
 
-In a verified following session, finish recording and remove any payload. Check the entire path and prepare to support both arms. Confirm on site and select **Return and stop** to return the selected YAM joints to the measured engagement poses. The jaws maintain their opening. The leaders stay in the operator’s hands. No obstacle avoidance is provided. **Stop now** requests a direct shutdown without returning, even during a return. Support the arms and physically confirm torque off.
+During guided trial or daily following, release hold, finish recording and remove any payload. Clear the entire path and ensure mechanical support at the measured starting pose. An unsupported arm can fall when torque is removed, even on a fault. Confirm on site and select **Return and stop** to return the selected YAM joints to the measured engagement poses. The jaws maintain their opening. The leaders stay in the operator’s hands. No obstacle avoidance is provided. **Stop now** requests a direct shutdown without returning, even during a return. Support the arms and physically confirm torque off.
 
 After an input pause, match the previous posture, handle and hold state. **Resume following** is offered only for a current, aligned session. It requires a fresh confirmation and does not repeat the gripper calibration. For a lost device, stop and verify the equipment first. The Ubuntu app can request desktop authorization to bring up a verified pair’s offline CAN interface when you choose **Start / recover**. A missing shutdown confirmation requires on-site service.
 

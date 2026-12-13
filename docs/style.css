@@ -163,6 +163,8 @@ details{border-top:1px solid var(--line)}summary{font-weight:550;display:flex;al
  #yam[data-view=teleop] #yf-rows button:nth-child(5){border-left:none}
 }
 
+#desk #wfall{color:#ffbea6;font-weight:600;margin:.7rem 0}
+
 /* Only the storefront uses these styles. */
 #download {max-width:1040px;padding-top:clamp(35px,9vh,110px)}
 #download h2 {font-weight:500;font-size:clamp(36px,5vw,66px);line-height:1.1;letter-spacing:-.046em;margin:18px 0 clamp(32px,7vh,74px)}

@@ -68,7 +68,7 @@ class Fixture:
             pos = [0, 1, 1.4, -.9, .3, .7, fraction]
             if self.issue == 'malformed' and key == 'left':
                 pos = [0]
-            rows[key] = dict(state='running' if self.issue == 'row' else self.mode, samples=self.seq, command=[1] * 7,
+            rows[key] = dict(state='running' if self.issue == 'row' else self.mode, button='locked' if self.issue=='hold' else 'unlocked', samples=self.seq, command=[1] * 7,
                              yam=dict(position=pos, sequence=self.seq, monotonic_ns=self.seq * 100000000))
         return dict(mode='trial' if self.action == 'trial' else 'start', timestamp=stamp,
                     state=self.mode, sides=rows)
@@ -264,6 +264,31 @@ def narrow(browser, args, width, lang):
     p.close()
 
 
+def trial_return(browser, args):
+    p = browser.new_page(viewport={'width': 1366, 'height': 840}, locale='zh-CN', service_workers='block')
+    f = Fixture(p, args.web)
+    f.action, f.side, f.mode = 'trial', 'right', 'running'
+    p.goto(ORIGIN + '#yam')
+    p.wait_for_selector('#wpark:disabled')
+    assert p.is_visible('#wfall') and p.is_enabled('#wquick')
+    for issue in ('old', 'hold'):
+        p.check('#wcontrolConfirm')
+        f.refresh(issue=issue)
+        p.wait_for_selector('#wcontrol', state='hidden')
+        assert not p.is_checked('#wcontrolConfirm') and p.is_enabled('#wquick')
+        f.refresh()
+        p.wait_for_selector('#wpark:disabled')
+    f.capture(args.images, 'trial-return')
+    p.check('#wcontrolConfirm')
+    p.click('#wpark')
+    p.wait_for_selector('#wcontrol', state='hidden')
+    p.click('#wquick')
+    p.wait_for_timeout(300)
+    assert [r['action'] for r in f.posts] == ['park','stop'], f.posts
+    assert not f.errors, f.errors
+    p.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--web', type=Path, default=WEB)
@@ -275,6 +300,7 @@ def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get('ET_CHROME') or None,
                                      args=['--enable-unsafe-swiftshader'] if args.webgl else ['--disable-webgl'])
+        trial_return(browser, args)
         workflow(browser, args)
         narrow(browser, args, 320, 'en')
         narrow(browser, args, 390, 'zh-CN')

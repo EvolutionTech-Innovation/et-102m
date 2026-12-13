@@ -67,7 +67,11 @@ try:
         except KeyboardInterrupt:
             print('Fixture normal shutdown complete',flush=True)
         if mode=='trial':
-            if input('All joints, signs, grip, hold, left/right and shutdown verified? Type PASS. ')!='PASS':
+            reply=input('All joints, signs, grip, hold, left/right and shutdown verified? Type PASS. ')
+            if not reply:
+                print('Fixture rejected',flush=True)
+                sys.exit(0)
+            if reply!='PASS':
                 sys.exit(4)
             print('Fixture accepted',flush=True)
 except KeyboardInterrupt:
@@ -191,7 +195,20 @@ class WizardTest(unittest.TestCase):
         self.answer("enable", "ENABLE")
         snap = self.wait("running")
         self.w.submit(dict(action="cancel", id=snap["id"]))
-        self.assertNotIn("Fixture accepted", self.wait("cancelled")["lines"])
+        lines = self.wait("cancelled")["lines"]
+        self.assertIn("Fixture rejected", lines)
+        self.assertNotIn("Fixture accepted", lines)
+
+    def test_cancel_at_pass_prompt_rejects(self):
+        self.w.submit(dict(action="trial", side="right"))
+        self.answer("enable", "ENABLE")
+        snap = self.wait("running")
+        self.w.submit(dict(action="stop", id=snap["id"]))
+        self.wait(key="pass")
+        self.w.submit(dict(action="cancel", id=snap["id"]))
+        lines = self.wait("cancelled")["lines"]
+        self.assertIn("Fixture rejected", lines)
+        self.assertNotIn("Fixture accepted", lines)
 
     def test_adapt_reject_parallel_and_stale_controls(self):
         self.w.submit(dict(action="run", side="auto"))

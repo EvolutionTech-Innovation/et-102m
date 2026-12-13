@@ -199,6 +199,9 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
                         "Input fault while returning; stopping without further motion"
                     )
                 if path is None:
+                    # A return must never supply missing commissioning evidence.
+                    if trial:
+                        st["ready_before_return"] = confirmed(st, cfg["button"])
                     verify_identity()
                 read_return_input(leader, control.last)
                 actual = read_yam(robot, st)
@@ -209,7 +212,7 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
                 if not stopping() and not pause.is_set():
                     robot.command_joint_pos(np.asarray(q, dtype=float))
                     st.update(state="parking", command=q, at_entry=arrived)
-            elif motion and (
+            elif motion and not trial and (
                 pause.is_set()
                 or checker is not None
                 or motion.resume.value
@@ -530,7 +533,7 @@ def supervise(mode, selected, channels, trial, config):
     last_seen = {}
     commands = None
     motion = None
-    if not trial and os.environ.get("ET_SESSION_ID") and sys.stdin.isatty():
+    if os.environ.get("ET_SESSION_ID") and sys.stdin.isatty():
         commands = ActionToken(lambda message: log(message, flush=True))
         motion = SimpleNamespace(
             park=Flag(ctx),
@@ -659,7 +662,7 @@ def supervise(mode, selected, channels, trial, config):
                         paused = False
                         log("ET_RESUMED", flush=True)
                 elif pause.is_set():
-                    if announced and all(
+                    if not trial and announced and all(
                         s["state"] == "paused" and s.get("resume_aligned") for s in stats.values()
                     ):
                         offer = "resume"
@@ -680,7 +683,7 @@ def supervise(mode, selected, channels, trial, config):
                     motion.park.set()
                     log("ET_PARKING", flush=True)
                 elif (
-                    action == "resume"
+                    action == "resume" and not trial
                     and pause.is_set()
                     and not stop.is_set()
                     and not STOP.exists()
@@ -765,7 +768,14 @@ def supervise(mode, selected, channels, trial, config):
     if failed or pause.is_set():
         raise RuntimeError("Inspect diagnostic state before restarting. Verify power off.")
     if trial:
-        if not all(confirmed(stats[k], v["button"]) for k, v in selected.items()):
+        if motion and motion.park.is_set():
+            if not completed_park or cancelled or STOP.exists():
+                raise RuntimeError("Return interrupted. Verify support and shutdown.")
+            if not all(row.get("at_entry") and row.get("ready_before_return")
+                       and row["state"] == "parking" for row in stats.values()):
+                log("ET_TRIAL_UNVERIFIED", flush=True)
+                return
+        elif not all(confirmed(stats[k], v["button"]) for k, v in selected.items()):
             raise RuntimeError(
                 "Incomplete trial. Verify every axis, a complete grip cycle, two fitted lock cycles and parked pose."
             )

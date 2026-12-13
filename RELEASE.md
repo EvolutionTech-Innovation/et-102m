@@ -1,10 +1,10 @@
-# ET-102M · RC12
+# ET-102M · RC13
 
-**Prerelease for supervised evaluation** · Ubuntu Desktop 22.04 / 24.04 · x86-64 · Package `1.0.0~rc12-2`
+**Prerelease for supervised evaluation** · Ubuntu Desktop 22.04 / 24.04 · x86-64 · Package `1.0.0~rc13-1`
 
 [Installation guide](https://evolutiontech-innovation.github.io/et-102m/#download) · [Interactive demo](https://evolutiontech-innovation.github.io/et-102m/#yam) · [Operator guide](https://evolutiontech-innovation.github.io/et-102m/#guide)
 
-RC12 updates the local ET-102M console for single and dual YAM setups. Use **Pairing & trial** to commission each side first. This build targets one or two standard I2RT YAM v1 followers with linear DM4310 grippers.
+RC13 updates the local ET-102M console for single and dual YAM setups. Use **Pairing & trial** to commission each side first. This build targets one or two standard I2RT YAM v1 followers with linear DM4310 grippers.
 
 ## Changes since RC6
 
@@ -15,15 +15,21 @@ RC12 updates the local ET-102M console for single and dual YAM setups. Use **Pai
 
 ## Visual preview and official edition
 
-- The product website uses the interactive WebGL leader and YAM models. The RC12 local console and downloadable offline demo use prerendered illustrations. Actual measurements appear in the local console as numbers.
+- The product website uses the interactive WebGL leader and YAM models. The RC13 local console and downloadable offline demo use prerendered illustrations. Actual measurements appear in the local console as numbers.
 - The download is available without an account. New Evolution Tech preview imagery is licensed for noncommercial evaluation and for commercial use with purchased genuine ET-102M equipment. Earlier Apache-2.0 rights and upstream licenses continue to apply. See the included ET-102M-Terms.txt.
 - The package continues to include MIT-licensed I2RT YAM runtime and simulation assets.
+
+## Ending a guided trial
+
+**Do not use Stop now for a routine return.** An unsupported arm can fall when torque is removed. In RC12 and earlier, the guided trial has no automatic return. Park on a suitable support before ending it.
+
+RC13 offers **Return and stop** in the local guided trial. Release hold, remove the payload, clear the full path and verify mechanical support at the measured starting pose. Confirm on site. The selected YAM returns its six joints, keeps the jaw opening and then releases torque. Hold, stale feedback or a paused trial can make return unavailable. A fault or a direct stop can interrupt the return and remove torque. Keep clear. Never try to catch a falling arm. Return alone cannot pass the trial. Complete all checks, including the supported folded pose, before returning and confirm shutdown before typing PASS.
 
 ## Session controls
 
 - **Start / recover** checks the previous shutdown and paired adapters. An unconfirmed shutdown blocks another start. Ubuntu authorization for USB-CAN is separate from motor enable. A trained operator must verify the equipment and motion path, type `ENABLE` locally and select **Enable on site** for each physical start. The gripper cycles fully.
 - **Resume following** applies to a paused session. A sustained loss of input pauses both sides. The original controller must confirm fresh feedback and alignment on all selected sides before following can resume.
-- **Return and stop** moves each follower back to the pose measured when it engaged, keeping the gripper opening unchanged. Use it only during normal following with hold released and the path clear. There is no automatic obstacle avoidance.
+- **Return and stop** moves each follower back to the pose measured when it engaged, keeping the gripper opening unchanged. Use it only during healthy trial or daily following with hold released and the path clear. There is no automatic obstacle avoidance.
 - **Stop now** skips or interrupts the return. Closing the tab leaves the session running. Verify shutdown on the equipment and keep the physical emergency stop within reach.
 
 ## Validation
@@ -34,7 +40,7 @@ The offline suite covers Python 3.10 and 3.12, MuJoCo simulation and browser ses
 
 ## Install
 
-Download `et102m-ubuntu-amd64.deb` and `SHA256SUMS` from the [public release](https://github.com/EvolutionTech-Innovation/et-102m/releases/tag/et102m-v1.0.0-rc12-ubuntu2). Keep both files in the same folder and run the following there with an internet connection.
+Download `et102m-ubuntu-amd64.deb` and `SHA256SUMS` from the [public release](https://github.com/EvolutionTech-Innovation/et-102m/releases/tag/et102m-v1.0.0-rc13-ubuntu1). Keep both files in the same folder and run the following there with an internet connection.
 
 ```bash
 sha256sum -c SHA256SUMS && sudo apt install ./et102m-ubuntu-amd64.deb
@@ -42,11 +48,11 @@ sha256sum -c SHA256SUMS && sudo apt install ./et102m-ubuntu-amd64.deb
 
 Open **ET-102M** from Applications. Launching the console sends no motion commands.
 
-The package SHA-256 is published in the release assets. RC12 has no publisher signature.
+The package SHA-256 is published in the release assets. RC13 has no publisher signature.
 
 ## 中文
 
-官网用网格实时渲染。RC12 安装包和离线演示继续用多角度预渲染图，保留关节和线缆定位。新版自有主臂素材可非商用试用，购买正版硬件的客户可搭配所购设备商用。原软件开源许可继续有效。本机控制台包含「日常遥操」，支持中断后对齐恢复、回位并停机和直接停止。Ubuntu 22.04 / 24.04 桌面版（x86-64）共用同一安装包。完整桌面安装、升级和实机验收仍需现场确认。
+官网用网格实时渲染。RC13 安装包和离线演示继续用多角度预渲染图，保留关节和线缆定位。新版自有主臂素材可非商用试用，购买正版硬件的客户可搭配所购设备商用。原软件开源许可继续有效。本机控制台包含「日常遥操」，支持中断后对齐恢复、回位并停机和直接停机。Ubuntu 22.04 / 24.04 桌面版（x86-64）共用同一安装包。完整桌面安装、升级和实机验收仍需现场确认。
 
 首次试动按侧测量回折基准，现场验收通过后保存。试动已采用正式行程和速度，请先小幅操作。检查主臂时若安装了悬停按钮，可间隔 2 秒短按两次，按侧查看类型建议。长按可能造成误判，检查不会自动改写配置。日常遥操无需重复此步骤。
 

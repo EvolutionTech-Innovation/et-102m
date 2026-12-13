@@ -267,6 +267,8 @@ def simulated_side(side, cfg, channel, trial, stop, run, pause, ready, powered, 
     from leader import status
 
     st = status("off")
+    if trial:
+        st.update(tested=[], hand_phase=1, lock_cycles=0, parked=False)
     powered.set()
     ready.set()
     run.wait(2)
@@ -302,7 +304,7 @@ def simulated_side(side, cfg, channel, trial, stop, run, pause, ready, powered, 
 
 
 class TestSupervisor(unittest.TestCase):
-    def run_session(self, interrupt, ordinary_stop=False, reject_once=False):
+    def run_session(self, interrupt, ordinary_stop=False, reject_once=False, trial=False):
         import tempfile
         import threading
         from pathlib import Path
@@ -346,18 +348,18 @@ class TestSupervisor(unittest.TestCase):
                 ):
                     cfg = {
                         s: {"button": "off", "interrupt": interrupt, "reject_once": reject_once}
-                        for s in ("left", "right")
+                        for s in (("left",) if trial else ("left", "right"))
                     }
                     watchdog.start()
                     try:
                         session.supervise(
-                            "start", cfg, {"left": "simL", "right": "simR"}, False, cfg
+                            "trial" if trial else "start", cfg, {"left": "simL", "right": "simR"}, trial, cfg
                         )
                     finally:
                         watchdog.cancel()
                         watchdog.join()
                     self.assertFalse(latch.exists())
-                    self.assertEqual(2, disable.call_count)
+                    self.assertEqual(1 if trial else 2, disable.call_count)
             return events
         finally:
             os.close(rx)
@@ -382,3 +384,9 @@ class TestSupervisor(unittest.TestCase):
         events = self.run_session(False, True)
         self.assertNotIn("ET_PARKING", events)
         self.assertNotIn("ET_PARKED", events)
+
+    def test_trial_return_never_creates_acceptance(self):
+        events = self.run_session(False, trial=True)
+        self.assertLess(events.index("ET_PARKING"), events.index("ET_PARKED"))
+        self.assertLess(events.index("ET_PARKED"), events.index("ET_TRIAL_UNVERIFIED"))
+        self.assertFalse(any("resume" in event for event in events))

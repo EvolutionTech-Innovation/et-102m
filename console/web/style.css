@@ -162,3 +162,5 @@ details{border-top:1px solid var(--line)}summary{font-weight:550;display:flex;al
  #yam[data-view=teleop] #yf-rows{grid-template-columns:repeat(4,1fr);row-gap:7px}
  #yam[data-view=teleop] #yf-rows button:nth-child(5){border-left:none}
 }
+
+#desk #wfall{color:#ffbea6;font-weight:600;margin:.7rem 0}
