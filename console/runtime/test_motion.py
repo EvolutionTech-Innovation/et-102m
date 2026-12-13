@@ -228,7 +228,7 @@ class TestWorkerBarrier(unittest.TestCase):
             with (
                 patch.object(session, "STOP", Path(td) / "STOP"),
                 patch.object(session, "identity", return_value=(cfg["port"], "mockcan")),
-                patch.object(session, "stable", return_value=sample(0)),
+                patch.object(session, "stable", side_effect=lambda leader: sample(0)),
                 patch.object(session, "aligned"),
                 patch.object(session, "ready_can"),
                 patch.object(session, "mapping", return_value=mapping(DEFAULT, True)),

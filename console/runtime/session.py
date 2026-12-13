@@ -30,7 +30,7 @@ from equipment import (
     stable,
 )
 from leader import Gap, Leader, level, status
-from mapping import FOLD_CAP_DEG, PAIR_TOLERANCE_DEG, follower_reference
+from mapping import DAILY_ENTRY_DEG, FOLD_CAP_DEG, PAIR_TOLERANCE_DEG, follower_reference
 from mapping import ChangedDuringGap, FollowerTarget, ResumeCheck, pose_rows, vector
 from motion import ActionToken, ParkTrajectory
 from commissioning import TrialEvidence, confirmed
@@ -223,7 +223,23 @@ def startup_capture(leader, stopping, *, first=False, monitor=None):
         return sample
 
 
-def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, parent):
+def daily_entry(cfg, matrix, preview):
+    """Bind only temporary joint origins after the original profile passed verification."""
+    leader = vector(preview["reference_deg"], 6)
+    follower = follower_reference(preview)
+    for measured, saved in ((leader, vector(cfg["reference_deg"], 6)),
+                            (follower, follower_reference(cfg))):
+        if any(abs(a-b) > DAILY_ENTRY_DEG for a,b in zip(measured, saved)):
+            raise ValueError("Entry changed beyond the daily preview window")
+    origin = list(map(math.radians, follower))
+    if not all(lo <= a <= hi for a,(lo,hi) in zip(origin, matrix.limits)):
+        raise ValueError("Entry outside YAM joint range")
+    matrix.leader_reference = list(map(math.radians, leader))
+    matrix.follower_reference = origin
+    return dict(cfg, reference_deg=leader, follower_reference_deg=follower)
+
+
+def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, parent, *, preview=None):
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     st = status(cfg["button"])
     leader = robot = None
@@ -232,13 +248,21 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
     def stopping():
         return stop.is_set() or os.getppid() != parent or STOP.exists()
 
+    original = cfg
+
+    def check_start(sample):
+        aligned(cfg, sample, DAILY_ENTRY_DEG)
+        if preview is not None:
+            # A new measurement cannot stack a second tolerance on top of the first.
+            aligned(original, sample, DAILY_ENTRY_DEG)
+
     def guard():
         if stopping() or STOP.exists():
             raise RuntimeError("Cancelled during YAM startup")
         if not powered.is_set():
             if identity(cfg)[1] != channel:
                 raise RuntimeError("CAN identity changed before enable")
-            aligned(cfg, startup_capture(leader, stopping))
+            check_start(startup_capture(leader, stopping))
             if stopping() or STOP.exists():
                 raise RuntimeError("Start cancelled")
             powered.set()
@@ -250,25 +274,27 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
 
         dm_driver.startup_guard = guard
         matrix = mapping(cfg, trial)
+        if preview is not None:
+            if trial:
+                raise ValueError("Daily preview not valid for a trial")
+            cfg = daily_entry(cfg, matrix, preview)
         paired = identity(cfg)
         if paired[1] != channel:
             raise RuntimeError("CAN identity changed")
         ready_can(channel)
         leader = Leader(cfg["port"], cfg["button"])
         st = leader.stats
-        aligned(cfg, startup_capture(leader, stopping))
+        check_start(startup_capture(leader, stopping))
         st.update(state="calibrating", tested=[], lock_cycles=0, parked=False)
         pipe.send(st)
         robot = get_yam_robot(channel=channel, zero_gravity_mode=False, enable_auto_recovery=False,
                               folded_reference_rad=matrix.follower_reference)
         seed = read_yam(robot, st)
         control = FollowerTarget(matrix, seed)
-        aligned(cfg, startup_capture(leader, stopping, monitor=lambda: read_yam(robot, st)))
+        check_start(startup_capture(leader, stopping, monitor=lambda: read_yam(robot, st)))
         ready.set()
         while not stopping() and not run.wait(0.02):
             read_yam(robot, st)
-        if not stopping():
-            aligned(cfg, startup_capture(leader, stopping, monitor=lambda: read_yam(robot, st)))
         entry = read_yam(robot, st)
         motion = getattr(pause, "motion", None)
         path = None
@@ -374,13 +400,17 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
             else:
                 try:
                     sample = (leader.read() if control.last else
-                              startup_capture(leader, stopping, first=True,
+                              startup_capture(leader, stopping,
                                               monitor=lambda: read_yam(robot, st)))
                     if not control.last:
-                        aligned(cfg, sample)
+                        check_start(sample)
                         if "follower_reference_deg" in cfg:
                             entry = read_yam(robot, st)
-                            control.engage(sample, entry)
+                            control.engage(sample, entry, tolerance=DAILY_ENTRY_DEG)
+                            if trial:
+                                # Score motion about the actual live origin, never about
+                                # a pose the operator left while the jaw was cycling.
+                                evidence = TrialEvidence(control.mapping)
                     if control.gap and not control.gap.can_retry(time.monotonic()):
                         pause.set()
                         continue
@@ -392,7 +422,7 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
                     ):
                         continue
                     recovering = control.gap is not None
-                    q = control.step(sample, leader.apply_button, time.monotonic())
+                    q = control.step(sample, leader.apply_button, time.monotonic(), feedback=st["yam"])
                     if (
                         q is not None
                         and not stopping()
@@ -415,7 +445,8 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
                         if recovering:
                             st["recovered"] = st.get("recovered", 0) + 1
                         st.update(state="running", limited_axes=control.limited, command=q,
-                                  lag_deg=control.lag_deg, jaw_request=control.jaw_request)
+                                  lag_deg=control.lag_deg, jaw_request=control.jaw_request,
+                                  rate_rad_s=round(control.rate, 3))
                         if evidence:
                             evidence.observe(
                                 sample, q, actual, st["yam"]["sequence"], leader.decoder.locked
@@ -478,9 +509,10 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
         os._exit(code)
 
 
-def inspect_fold(cfg, channel, *, learn=False):
+def inspect_fold(cfg, channel, *, learn=False, daily=False):
     """Sample disabled motors only. Never learn on a daily start or on resume."""
     learning = learn and "follower_reference_deg" not in cfg
+    tolerance = FOLD_CAP_DEG if learning else DAILY_ENTRY_DEG if daily else PAIR_TOLERANCE_DEG
     target = follower_reference(cfg)
     history = []
     for _ in range(3):
@@ -489,7 +521,7 @@ def inspect_fold(cfg, channel, *, learn=False):
         angles, temps = disabled_yam_snapshot(channel)
         if len(temps) != 7 or any(type(t) is not int or not 0 <= t <= 255 for t in temps):
             raise RuntimeError("Invalid YAM thermal feedback")
-        rows = pose_rows(target, angles, FOLD_CAP_DEG if learning else PAIR_TOLERANCE_DEG)
+        rows = pose_rows(target, angles, tolerance)
         for row, (lo, hi) in zip(rows, LIMITS):
             # Allow only sensor noise near the J2/J3 lower stops; never command past XML bounds.
             a = row["actual"]
@@ -508,18 +540,18 @@ def inspect_fold(cfg, channel, *, learn=False):
         if max(values) - min(values) > 0.3:
             raise UnsteadyCapture(f"Support YAM J{i + 1} and hold still.")
         reference.append(min(math.degrees(hi), max(math.degrees(lo), sorted(values)[1])))
-    return reference if learning else target, rows, max(temps)
+    return reference if learning or daily else target, rows, max(temps)
 
 
 def align_start(cfg, leader, channel, *, trial):
     """Verify both starting poses before offering attended enable."""
-    deadline = time.monotonic() + 45
+    deadline = time.monotonic() + 180
     last_error = None
     if trial:
         print("Fold and align both arms. Hold still, close the handle and release hold. "
               "ENABLE confirms the displayed leader pose for this trial. PASS saves it.", flush=True)
     else:
-        print("Align the leader with its paired pose. Hold still with the handle fully closed.", flush=True)
+        print("Align both arms and close the handle. The stable entry is used for this session only.", flush=True)
     while time.monotonic() < deadline:
         if STOP.exists():
             raise RuntimeError("Cancelled")
@@ -533,19 +565,22 @@ def align_start(cfg, leader, channel, *, trial):
             print("ET_ALIGN_WAIT feedback", flush=True)
         else:
             # Only finite complete feedback may supply a candidate.
-            candidate = dict(cfg, reference_deg=vector(sample["angles_deg"])[:6]) if trial else cfg
+            candidate = dict(cfg)
+            if trial:
+                candidate["reference_deg"] = vector(sample["angles_deg"])[:6]
+            tolerance = PAIR_TOLERANCE_DEG if trial else DAILY_ENTRY_DEG
             try:
                 # The attended trial measures a new leader frame. The old pairing
                 # still owns the port, hand curve, switch, axis order and signs.
-                aligned(candidate, sample)
+                aligned(candidate, sample, tolerance)
             except ValueError as exc:
                 last_error = exc
-                rows = pose_rows(candidate["reference_deg"], sample["angles_deg"])
+                rows = pose_rows(candidate["reference_deg"], sample["angles_deg"], tolerance)
                 grip = abs(sample["angles_deg"][6] - cfg["grip_deg"][0]) > 2
                 print("ET_ALIGN " + json.dumps(dict(rows=rows, close=grip, side=cfg.get("side"))), flush=True)
             else:
                 try:
-                    ref, rows, peak = inspect_fold(cfg, channel, learn=trial)
+                    ref, rows, peak = inspect_fold(cfg, channel, learn=trial, daily=not trial)
                 except UnsteadyCapture as exc:
                     last_error = exc
                     print("ET_ALIGN_WAIT follower_steady", flush=True)
@@ -559,6 +594,14 @@ def align_start(cfg, leader, channel, *, trial):
                             mapping(candidate, True)
                             log("Leader trial reference (degrees)", candidate["reference_deg"], flush=True)
                             log("YAM folded reference (degrees)", [round(x, 2) for x in ref], flush=True)
+                        else:
+                            candidate["reference_deg"] = vector(sample["angles_deg"])[:6]
+                            candidate["follower_reference_deg"] = ref
+                            # This copy is never used as an authorization or saved.
+                            candidate.pop("verified", None)
+                            log("ET_ENTRY", cfg.get("side"), " / ".join(
+                                " ".join(f"{v:+.1f}" for v in pose)
+                                for pose in (candidate["reference_deg"], ref)), flush=True)
                         return candidate
                     axes = ", ".join(f"J{i + 1} {r['actual']:+.2f}°"
                                      for i, r in enumerate(rows) if r["outside"])
@@ -610,7 +653,7 @@ def start(mode, selected, config, *, expected_channels=None, recalibrate=False):
         log(
             "Confirm the displayed pairs. Park and support both arms, clear travel, keep E-stop in reach."
         )
-        log("Do not touch the equipment during startup. Wait for FOLLOWING.")
+        log("RC16 adaptive following up to 1.6 rad/s. Keep still until FOLLOWING. Start with small movements.")
         # Load the shutdown driver before enable so a missing dependency or
         # slow first import cannot block shutdown after physical motion.
         from i2rt.motor_drivers import dm_driver
@@ -623,9 +666,11 @@ def start(mode, selected, config, *, expected_channels=None, recalibrate=False):
         for side, cfg in selected.items():
             if identity(cfg)[1] != channels[side]:
                 raise RuntimeError("CAN identity changed after preflight")
-            if trial:
-                with contextlib.closing(Leader(cfg["port"], cfg["button"])) as leader:
-                    aligned(pending[side], startup_capture(leader, STOP.exists))
+            with contextlib.closing(Leader(cfg["port"], cfg["button"])) as leader:
+                current = startup_capture(leader, STOP.exists)
+                aligned(pending[side], current, DAILY_ENTRY_DEG)
+                if not trial:
+                    aligned(cfg, current, DAILY_ENTRY_DEG)
             require_fold(pending[side], channels[side])
         if trial:
             for side, cfg in selected.items():
@@ -639,10 +684,12 @@ def start(mode, selected, config, *, expected_channels=None, recalibrate=False):
             for preview in pending.values():
                 preview.pop("verified", None)
             selected = pending
-        supervise(mode, selected, channels, trial, config)
+            supervise(mode, selected, channels, trial, config)
+        else:
+            supervise(mode, selected, channels, trial, config, previews=pending)
 
 
-def supervise(mode, selected, channels, trial, config):
+def supervise(mode, selected, channels, trial, config, *, previews=None):
     ctx = mp.get_context("spawn")
     stop, run, pause = [Flag(ctx) for _ in range(3)]
     procs = {}
@@ -698,6 +745,7 @@ def supervise(mode, selected, channels, trial, config):
             ready, powered = Flag(ctx), Flag(ctx)
             p = ctx.Process(
                 target=worker,
+                kwargs={"preview": previews[side]} if previews is not None else {},
                 args=(
                     side,
                     cfg,

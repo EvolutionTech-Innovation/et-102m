@@ -277,7 +277,7 @@ def snapshot():
                         "button_history",
                         "limited_axes",
                         "return_reason", "return_ready", "button_level_deg",
-                        "recovered", "startup_recoveries", "lag_deg", "jaw_request",
+                        "recovered", "startup_recoveries", "lag_deg", "jaw_request", "rate_rad_s",
                         "error",
                         "yam",
                         "tested",

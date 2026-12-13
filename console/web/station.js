@@ -147,7 +147,7 @@
    open:T('3 / 4   Open the handle fully.','3 / 4   将手柄完全张开。'),
    reclose:T('4 / 4   Close the handle again.','4 / 4   再次完全合拢手柄。'),
    save:T('Type '+s+' to replace this side’s pairing. A new trial will be required.','输入 '+s+' 保存并替换这一侧的配对。保存后须重新试动。'),
-   enable:(state?.action==='trial'?T('Confirm both arms are folded and aligned. ENABLE uses the displayed leader pose for this trial. Start with small movements. ','请确认主从臂已摆正对齐。ENABLE 将按下方主臂实测角度开始本次试动，先小幅操作。'):'')+T('Check the actual devices below. Clear all motion paths and both grippers. A trained operator must be at the physical stop. Type ENABLE to apply power and cycle the gripper(s).','逐项核对下方实际设备。现场人员守在实体急停旁，确认运动范围和夹爪清空。输入 ENABLE 后会使能电机，夹爪将自动开合。'),
+   enable:T('RC16 adaptive following up to 1.6 rad/s. Keep both arms folded and still through startup. Begin with small movements. ','RC16 跟随上限已调高到 1.6 rad/s。启动时主从臂保持摆正静止，开始跟随后先小幅试动。')+T('Check the actual devices below. Clear all motion paths and both grippers. A trained operator must be at the physical stop. Type ENABLE to apply power and cycle the gripper(s).','逐项核对下方实际设备。现场人员守在实体急停旁，确认运动范围和夹爪清空。输入 ENABLE 后会使能电机，夹爪将自动开合。'),
    pass:T('Confirm the correct side, all directions, full grip movement, hold if fitted, and torque off. Type PASS only after verifying the physical result. Otherwise cancel.','现场确认左右、各轴方向、夹爪开合、悬停（如有）及停机卸力。全部符合才输入 PASS，否则取消。')
   })[key]||'';
  }
@@ -307,6 +307,10 @@
     T(st.error,'回位未得到确认，请现场核实手臂位置与供电。'):st.error;
   const detail=follower?T('YAM peak temperature ','YAM 从臂最高温度 ')+alignment.peak_temp+'°C':alignment?.close?
    T('Handle is open. Close it fully.','手柄未合拢，请完全合拢。'):'';
+  if(key==='enable')for(const line of lines){
+   const row=/^ET_ENTRY (left|right) (.+)$/.exec(line);
+   if(row)last.push(sideLabel(row[1])+T(' · This start only, leader / YAM (°) ',' · 本轮起点，主臂 / YAM (°) ')+row[2]);
+  }
   const leaderLine=lines.find(x=>x.startsWith('Leader trial reference (degrees) '));
   if(key==='enable'&&leaderLine)last.push(leaderLine.replace('Leader trial reference (degrees)',T('Leader J1–J6 (°)','主臂 J1–J6 实测基准（°）')));
   const refLine=lines.find(x=>x.startsWith('YAM folded reference (degrees) '));
@@ -322,6 +326,7 @@
    if(recoveries)t+=T(' · auto-recovered ',' · 自动恢复 ')+recoveries;
    if(st.state==='running'&&d.state==='running'){
     const lag=(d.lag_deg||[]).map(Math.abs), peak=Math.max(...lag);
+    if(peak>=1&&Number.isFinite(d.rate_rad_s))t+=T(' · command rate cap ',' · 指令速率上限 ')+d.rate_rad_s.toFixed(2)+' rad/s';
     if(peak>=1)t+=T(' · command lag J',' · 指令滞后 J')+(lag.indexOf(peak)+1)+' '+peak.toFixed(1)+'°';
     if(Number.isFinite(d.jaw_request)&&Number.isFinite(d.yam?.position?.[6]))
      t+=T(' · jaw target / actual ',' · 夹爪目标 / 实测 ')+Math.round(100*d.jaw_request)+'% / '+Math.round(100*d.yam.position[6])+'%';

@@ -114,11 +114,16 @@ class JointMapping:
         actual = vector(measured)
         return [min(hi, max(lo, q)) for q, (lo, hi) in zip(actual, self.limits + [[0.0, 1.0]])]
 
-    def limit_step(self, target: Any, previous: Any, dt_s: float) -> list[float]:
+    def limit_step(self, target: Any, previous: Any, dt_s: float, *, arm_rate=None) -> list[float]:
         if not math.isfinite(dt_s) or dt_s <= 0:
             raise ValueError("A positive finite control interval is required")
         desired, last = vector(target), vector(previous)
-        limits = self.velocity_limit + [self.grip_velocity]
+        limits = self.velocity_limit
+        if arm_rate is not None:
+            if not math.isfinite(arm_rate) or arm_rate <= 0:
+                raise ValueError("Invalid arm rate")
+            limits = [min(speed, arm_rate) for speed in limits]
+        limits = limits + [self.grip_velocity]
         command = []
         for q, p, speed, (lo, hi) in zip(desired, last, limits, self.limits + [[0.0, 1.0]]):
             if not lo <= p <= hi or not lo <= q <= hi:
@@ -193,7 +198,13 @@ class ShortInputGap:
 
 
 # Software coordinate origins only. Never change encoder zeros or model limits.
-FOLD_CAP_DEG = 8.0
+# Only the unpowered preview can learn a temporary entry pose. After ENABLE
+# the operator-confirmed preview remains the tighter reference.
+FOLD_CAP_DEG = 12.0
+DAILY_ENTRY_DEG = 8.0
+MAX_FOLLOW_RAD_S = 1.6
+BASE_FOLLOW_RAD_S = 1.0
+GAP_TRAVEL_DEG = 10.0
 PAIR_TOLERANCE_DEG = 3.0
 
 
@@ -227,7 +238,7 @@ def build_mapping(config, limits, trial):
         leader_reference_rad=list(map(math.radians, ref)),
         follower_reference_rad=follower,
         software_limits_rad=limits,
-        velocity_limits_rad_s=[1.0] * 6,
+        velocity_limits_rad_s=[MAX_FOLLOW_RAD_S] * 6,
         gripper_closed_raw_rad=math.radians(closed),
         gripper_open_raw_rad=math.radians(opened),
         gripper_closed_deadband_raw_rad=math.radians(closed + 0.04 * (opened - closed)),
@@ -251,9 +262,9 @@ def pose_rows(reference, angles, tolerance=PAIR_TOLERANCE_DEG):
     ]
 
 
-def aligned(cfg, sample):
+def aligned(cfg, sample, tolerance=PAIR_TOLERANCE_DEG):
     actual = vector(sample["angles_deg"])
-    for i, row in enumerate(pose_rows(cfg["reference_deg"], actual)):
+    for i, row in enumerate(pose_rows(cfg["reference_deg"], actual, tolerance)):
         if row["outside"]:
             raise ValueError(f"Return leader ID {i} to its paired pose (delta {row['delta']:.1f} degrees)")
     if abs(actual[6] - cfg["grip_deg"][0]) > 2:
@@ -282,8 +293,10 @@ class FollowerTarget:
         self.frozen = None
         self.closing = True
         self.limited = []
+        self.rate = BASE_FOLLOW_RAD_S
+        self.settling = False
 
-    def engage(self, sample, measured):
+    def engage(self, sample, measured, *, tolerance=PAIR_TOLERANCE_DEG):
         """Anchor exactly once after paired checks. Leave saved evidence and grip untouched."""
         if self.last is not None or getattr(self, "_engaged", False) or self.gap is not None:
             raise RuntimeError("An active or interrupted session cannot be re-anchored")
@@ -291,7 +304,7 @@ class FollowerTarget:
         measured = vector(measured)
         if not 0 <= time.time_ns() - sample["timestamp_ns"] < 100_000_000:
             raise ValueError("Leader feedback expired")
-        if any(abs(a - b) > math.radians(PAIR_TOLERANCE_DEG)
+        if any(abs(a - b) > math.radians(tolerance)
                for a, b in zip(leader, self.mapping.leader_reference)):
             raise ValueError("Return the leader to its paired pose")
         if not folded_ok(measured[:6], self.mapping.follower_reference):
@@ -315,12 +328,21 @@ class FollowerTarget:
         else:
             self.gap.interrupted(error)
 
-    def step(self, sample, locked, now):
+    def step(self, sample, locked, now, *, feedback=None):
         if self.last and now - self.t >= ShortInputGap.WINDOW_S:
             raise ChangedDuringGap("Leader input stream stalled. Park with support, stop and inspect.")
         raw = vector(sample["position"])
         if not 0 <= time.time_ns() - sample["timestamp_ns"] < 100_000_000:
             raise ValueError("Leader feedback expired")
+        recovering = self.gap is not None
+        # Rate increases require current, well-tracked YAM feedback. Missing,
+        # stale, or delayed feedback must never qualify for faster catch-up.
+        tracking = jaw_error = math.inf
+        if feedback is not None:
+            actual = vector(feedback["position"])
+            if 0 <= time.monotonic_ns() - feedback["monotonic_ns"] < 30_000_000:
+                jaw_error = abs(actual[6] - self.q[6])
+                tracking = math.degrees(max(abs(a-b) for a,b in zip(actual[:6], self.q[:6])))
         if self.gap:
             if not self.gap.can_retry(now):
                 raise ChangedDuringGap("Leader link interrupted. Support the follower and stop.")
@@ -334,8 +356,15 @@ class FollowerTarget:
                 raise ChangedDuringGap("Button changed while the leader link was interrupted.")
             if not self.gap.observe(sample, now):
                 return None
-            if max(abs(a - b) for a, b in zip(raw[:6], self.last["position"][:6])) > math.radians(5):
-                raise ChangedDuringGap("Leader moved during input loss. Support arms and re-pair.")
+            travel = math.degrees(max(abs(a-b) for a,b in zip(raw[:6], self.last["position"][:6])))
+            if travel > GAP_TRAVEL_DEG:
+                raise ChangedDuringGap("Leader moved too far during input loss. Realign to resume.")
+            if travel > 5.0:
+                desired = self.mapping.map_position(raw)
+                distance = max(abs(a-b) for a,b in zip(desired[:6], self.q[:6]))
+                if (tracking > 3.0 or distance > math.radians(GAP_TRAVEL_DEG)
+                        or jaw_error > 0.10):
+                    raise ChangedDuringGap("Check follower tracking and realign to resume.")
             if (
                 abs(
                     self.mapping.map_position(raw)[6]
@@ -355,6 +384,8 @@ class FollowerTarget:
         # Apply lock/release packets only after input validity and gap recovery.
         if callable(locked):
             locked = locked(sample)
+        if recovering or locked or self.frozen is not None:
+            self.settling = True
         if locked:
             if self.frozen is None:
                 self.frozen = self.q[:6]
@@ -367,7 +398,17 @@ class FollowerTarget:
             requested = target[6]
             target[6] = max(self.q[6] - dt, min(self.q[6] + dt, target[6]))
             self.closing = abs(target[6] - requested) > 0.001
-        self.q = self.mapping.limit_step(target, self.q, dt)
+        # Never repay missed time in one large step. On unlock or gap recovery,
+        # use the original rate until the command is close to the live target.
+        if recovering:
+            dt = min(dt, 0.01)
+        lag = max(abs(a-b) for a,b in zip(target[:6], self.q[:6]))
+        if not (recovering or locked) and lag < math.radians(2):
+            self.settling = False
+        gain = 0.0 if self.settling or self.closing else min(1.0, max(0.0, (3.0-tracking)/2.0))
+        ceiling = BASE_FOLLOW_RAD_S + gain * (MAX_FOLLOW_RAD_S - BASE_FOLLOW_RAD_S)
+        self.rate = min(ceiling, self.rate + 6.0 * dt)
+        self.q = self.mapping.limit_step(target, self.q, dt, arm_rate=self.rate)
         self.lag_deg = [round(math.degrees(a-b), 2) for a,b in zip(target[:6], self.q[:6])]
         self.jaw_request = details["requested_position"][6]
         self.t, self.last = now, sample
@@ -413,7 +454,7 @@ class ResumeCheck:
         ):
             raise ValueError("Restore the original lock/button state")
         target = c.mapping.map_position(raw)
-        if max(abs(a - b) for a, b in zip(raw[:6], c.last["position"][:6])) > math.radians(5):
+        if max(abs(a - b) for a, b in zip(raw[:6], c.last["position"][:6])) > math.radians(GAP_TRAVEL_DEG):
             raise ValueError("Realign the leader to its pre-pause pose")
         for pose in (actual, target):
             if max(abs(a - b) for a, b in zip(pose[:6], c.q[:6])) > math.radians(3):
@@ -437,4 +478,6 @@ class ResumeCheck:
         # No controller state changes before the supervisor releases all sides.
         self.control.last = self.accepted
         self.control.gap = None
+        self.control.settling = True
+        self.control.rate = BASE_FOLLOW_RAD_S
         self.control.t = now

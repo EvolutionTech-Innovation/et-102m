@@ -181,7 +181,7 @@ class TestControl(unittest.TestCase):
         trial, daily = mapping(cfg, True), mapping(cfg, False)
         for m in trial, daily:
             self.assertEqual(m.limits, LIMITS)
-            self.assertEqual(m.velocity_limit, [1.0] * 6)
+            self.assertEqual(m.velocity_limit, [1.6] * 6)
             self.assertIsNone(m.grip_velocity)
         for angle in (-35, -20, -10, 0, 10, 20, 35):
             raw = [0, 0, 0, math.radians(angle), 0, 0, 0]
@@ -441,6 +441,165 @@ class TestSupervisor(unittest.TestCase):
                     obj.motor_off(7)
 
 
+class TestAdaptiveEntry(unittest.TestCase):
+    def test_stable_daily_entry_does_not_modify_approval_or_pull_to_saved_home(self):
+        import session
+        cfg = dict(DEFAULT, side="right", follower_reference_deg=[4,0,0,0,0,0])
+        cfg["verified"] = digest(cfg)
+        old = json.dumps(cfg)
+        measured = [11.0] + [0] * 6
+        leader = sample(1, -math.radians(7))
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(session, "STOP", Path(folder)/"stop"),
+            patch.object(session.time, "monotonic", side_effect=[0, 1, 62]),
+            patch.object(session.time, "sleep"),
+            patch.object(session, "stable", side_effect=[sample(0, .20), leader]),
+            patch.object(session, "disabled_yam_snapshot", return_value=(measured, [30]*7)) as poll,
+            patch("builtins.print"),
+        ):
+            preview = session.align_start(cfg, object(), "fake", trial=False)
+            self.assertEqual(poll.call_count, 3)
+        self.assertNotIn("verified", preview)
+        matrix = mapping(cfg, False)
+        entry = session.daily_entry(cfg, matrix, preview)
+        aligned(entry, leader)
+        actual = list(map(math.radians, measured))
+        control = FollowerTarget(matrix, actual)
+        control.engage(leader, actual)
+        self.assertEqual(control.step(leader, False, control.t+.01), actual)
+        self.assertEqual(old, json.dumps(cfg))
+        with self.assertRaises(ValueError):
+            aligned(entry, sample(2))
+        with self.assertRaises(ValueError):
+            mapping(preview, False)
+        for key, values in (("reference_deg", [8.1,0,0,0,0,0]),
+                            ("follower_reference_deg", [13,0,0,0,0,0]),
+                            ("follower_reference_deg", [0,-3,0,0,0,0])):
+            with self.assertRaises(ValueError):
+                session.daily_entry(cfg, matrix, dict(preview, **{key: values}))
+
+    def test_evt_left_46_degree_drift_after_enable_keeps_first_command_still(self):
+        import session
+        cfg = dict(DEFAULT, side="left")
+        drift = sample(2, math.radians(-4.6))
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(session, "STATE", Path(directory)),
+            patch.object(session, "STOP", Path(directory)/"STOP"),
+            patch.object(session, "identity", return_value=("fake","can0")),
+            patch.object(session, "ready_can"),
+            patch.object(session, "Leader"),
+            patch.object(session, "stable", side_effect=[sample(1), drift]),
+            patch.object(session, "disabled_yam_snapshot", return_value=([0]*7,[27]*7)),
+            patch.object(session.sys.stdin, "isatty", return_value=True),
+            patch("builtins.input", return_value="ENABLE"),
+            patch("builtins.print"), patch.object(session, "save"),
+            patch.object(session, "supervise") as run,
+        ):
+            session.start("trial", {"left":cfg}, {"left":cfg})
+        candidate = run.call_args.args[1]["left"]
+        self.assertEqual(candidate["reference_deg"], [0]*6)
+        c = FollowerTarget(mapping(candidate,True), [0]*7)
+        obs = sample(3, math.radians(-4.6))
+        c.engage(obs,[0]*7,tolerance=session.DAILY_ENTRY_DEG)
+        q = c.step(obs,False,c.t+.01)
+        self.assertEqual(q,[0]*7)
+        proof = session.TrialEvidence(c.mapping)
+        for seq in range(3):
+            proof.observe(obs,q,q,seq,False)
+        self.assertEqual(proof.hand_phase,1)
+
+    def test_daily_preview_never_persists_or_skips_confirmation(self):
+        import session
+        cfg = dict(DEFAULT, side="right", follower_reference_deg=[0]*6)
+        cfg["verified"] = digest(cfg)
+        selected = {"right": cfg}
+        before = json.dumps(selected)
+        for shift in (0, .15):
+            with (
+                tempfile.TemporaryDirectory() as directory,
+                patch.object(session, "STATE", Path(directory)),
+                patch.object(session, "STOP", Path(directory)/"STOP"),
+                patch.object(session, "identity", return_value=("fake","can0")),
+                patch.object(session, "ready_can"),
+                patch.object(session, "Leader"),
+                patch.object(session, "stable", side_effect=[sample(1,.1), sample(2,.1+shift)]),
+                patch.object(session, "disabled_yam_snapshot", return_value=([6]+[0]*6,[28]*7)),
+                patch.object(session.sys.stdin, "isatty", return_value=True),
+                patch("builtins.input", return_value="ENABLE"),
+                patch("builtins.print"),
+                patch.object(session, "save") as saved,
+                patch.object(session, "supervise") as run,
+            ):
+                if shift:
+                    with self.assertRaisesRegex(ValueError, "ID 0"):
+                        session.start("start", selected, selected)
+                    run.assert_not_called()
+                else:
+                    session.start("start", selected, selected)
+                    self.assertIs(run.call_args.args[1], selected)
+                    self.assertEqual(run.call_args.kwargs["previews"]["right"]["follower_reference_deg"][0],6)
+                self.assertEqual(before, json.dumps(selected))
+                saved.assert_not_called()
+
+    def test_daily_window_has_absolute_and_relative_bounds_and_xml_limits(self):
+        import session
+        cfg = dict(DEFAULT, follower_reference_deg=[5,0,0,0,0,0])
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(session, "STOP", Path(directory)/"stop"),
+            patch.object(session.time, "sleep"),
+            patch.object(session, "disabled_yam_snapshot") as poll,
+        ):
+            for a,b,temp,ok in [(12,0,28,True),(12.1,0,28,False),(-3.1,0,28,False),
+                                (5,-2,28,False),(5,0,50,False)]:
+                poll.return_value = ([a,b,0,0,0,0,0],[temp]*7)
+                self.assertEqual(session.inspect_fold(cfg, "fake", daily=True)[0] is not None, ok)
+
+    @staticmethod
+    def feedback(q, age=0):
+        return dict(position=q[:], monotonic_ns=time.monotonic_ns()-age)
+
+    def test_adaptive_slew_and_fallback_all_joints(self):
+        for j in range(6):
+            c = FollowerTarget(mapping(DEFAULT,True), [0]*7)
+            t = c.t
+            for n in range(1, 55):
+                obs = sample(n)
+                obs["position"][j] = DEFAULT["signs"][j] * math.radians(30) * min(1,n/20)
+                q = c.step(obs, False, t+n*.01, feedback=self.feedback(c.q))
+                if n == 20:
+                    self.assertGreater(math.degrees(q[j]),15)
+                    self.assertLessEqual(c.rate, 1.6)
+                if n == 40:
+                    self.assertAlmostEqual(math.degrees(q[j]),30)
+            for fb in (self.feedback([0]*7), self.feedback(q,50_000_000),None):
+                c.step(sample(n+1), False, c.t+.01, feedback=fb)
+                self.assertEqual(c.rate,1.0)
+
+    def test_gap_travel_requires_consistent_feedback_and_rate_limited_restart(self):
+        from mapping import ChangedDuringGap
+        for angle, error, expected in [(8,0,True),(10,0,True),(10.2,0,False),(8,4,False),(8,None,False)]:
+            c = FollowerTarget(mapping(DEFAULT,True), [0]*7)
+            t = c.t
+            c.step(sample(1),False,t)
+            c.missing(Gap([1]),t+.01)
+            for n in (2,3):
+                self.assertIsNone(c.step(sample(n,-math.radians(angle)),False,t+.01*n))
+            fb = None if error is None else self.feedback([math.radians(error)]+[0]*6)
+            obs = sample(4,-math.radians(angle))
+            if not expected:
+                with self.assertRaises(ChangedDuringGap):
+                    c.step(obs, False, t+.09,feedback=fb)
+            else:
+                recovered = c.step(obs, False, t+.09,feedback=fb)
+                self.assertGreater(recovered[0],0)
+                self.assertLessEqual(recovered[0],.01)
+                self.assertEqual(c.rate,1.)
+                self.assertIsNone(c.gap)
+
+
 class TestRegression(unittest.TestCase):
     def test_evt_entry_bumpless_both_modes(self):
         home = [-1.13, 0.05, 0.14, -4.47, 1.65, 0.69]
@@ -519,7 +678,7 @@ class TestRegression(unittest.TestCase):
             poll.return_value = ([0, -0.6, -0.4, -4.47, 0, 0, 0], [26] * 7)
             ref, _, _ = session.inspect_fold(DEFAULT, "can0", learn=True)
             self.assertEqual(ref[1:3], [0, 0])
-            for index, value, peak in [(3, -9, 26), (2, -3, 26), (0, 0, 50)]:
+            for index, value, peak in [(3, -12.1, 26), (2, -3, 26), (0, 0, 50)]:
                 pos = [0.0] * 7
                 pos[index] = value
                 poll.return_value = (pos, [peak] * 7)
