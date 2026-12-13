@@ -155,6 +155,24 @@
   if(planAction)return jobs()[planAction];
   return T('Workstation connected','工作站已连接');
  }
+ function switchResult(st,side){
+  if(st?.action!=='check'||st.active||st.state!=='done'||failCount)return '';
+  const results=[];
+  for(const line of st.lines||[]){
+   const match=/^ET_SWITCH (left|right) (latching|momentary) (latching|momentary|unclear)$/.exec(line);
+   if(!match||side&&side!==match[1])continue;
+   const [,key,mode,hint]=match;
+   const prefix=sideLabel(key)+' · ';
+   if(hint==='unclear'){
+    results.push(prefix+T('Unclear signal. Repeat two short taps, 2 s apart.','信号不明确。请间隔 2 秒短按两次重试。'));
+    continue;
+   }
+   const label=hint==='latching'?T('Latching','自锁式'):T('Momentary','瞬时式');
+   results.push(prefix+(hint===mode?T('Signal matches ','信号符合已选的')+label:
+    T('After two short taps, try ','若已短按两次，建议在单臂试动中选择')+label+T(' in Guided trial.','。')));
+  }
+  return results.join(' / ');
+ }
  function setupText(){
   const act=planAction, pairing=act==='pair', reading=act==='check';
   if(!act)return;
@@ -164,9 +182,10 @@
   set('wholdRow',act==='trial'&&['latching','momentary'].includes(mode));
   put('wholdSaved',mode==='latching'?T('Saved · latching','已保存 · 自锁式'):T('Saved · momentary','已保存 · 瞬时式'));
   $('whelp').href=isRun(act)?'#daily':'#pair';
-  put('wexplain',({
+  const tip=act==='trial'?switchResult(state,chosen()):'';
+  put('wexplain',(tip?tip+' ':'')+({
    pair:T('Use the labels on the hardware. You will capture four handle positions without changing motor zeros.','按实物标签选择接口。接下来采集四次手柄位置，不写电机零点。'),
-   check:T('Read the paired leader for 15 seconds. Verify each direction and the button. No YAM commands.','只读取已配对主臂 15 秒。逐轴核对方向和悬停按钮，不向 YAM 发控制命令。'),
+   check:T('Read inputs for 15 s. Check directions. If fitted, tap twice, 2 s apart. No YAM commands.','只读 15 秒。核对各轴方向。有悬停按钮时请短按两次，间隔 2 秒。不会启动 YAM。'),
    trial:T('Full travel and speed as in daily use. Begin with small movements. Fold and support both arms. ENABLE cycles the gripper and revokes prior approval. PASS saves the calibration and switch type.','与正式遥操相同行程和速度，请先小幅试动。主从臂对齐回折并托稳，手柄合拢。ENABLE 后夹爪全程开合，上次验收失效。PASS 后保存标定和按钮类型。'),
    restart:T('Check the selected pairs and restore their CAN links if needed. Ubuntu may ask for permission. Type ENABLE only after the checks. The grippers will cycle.','先检查所选配对，必要时尝试恢复已配对的 CAN 连接，Ubuntu 可能请求授权。检查通过后需输入 ENABLE，夹爪会自动开合。'),
    run:T('The controller checks calibration and hardware before asking for ENABLE. A full gripper cycle follows confirmation.','控制器会先核对标定与硬件。通过后需手动输入 ENABLE，夹爪会全程开合。')
@@ -217,7 +236,7 @@
   const ended=st.state==='done'&&st.parked===true?
    T('Return completed. Check the final position and verify that motor torque is off.','已回到本轮接合姿态，请现场核对位置并确认电机已卸力。'):
    st.state==='error'?T('Controller stopped reporting normal progress. Verify power and inspect the log before retrying.','控制程序报错。再次操作前，请核实电源状态并查看日志。'):st.state==='cancelled'?T('Cancelled. Check the equipment before returning to work.','已取消，请核实设备状态。'):st.action==='pair'?T('Pairing saved. Check input, then run a guided trial.','配对已保存，接下来请检查主臂，再做单臂试动。'):st.action==='check'?T('Input check finished. Review the results in Diagnostics.','读取结束，请在诊断中复核结果。'):st.action==='trial'?T('Trial completed. Check the approved pairing below.','试动结束，请核对下方验收状态。'):T('Session ended. Verify torque is off.','会话已结束，请现场确认已经卸力。');
-  const underway=st.state==='parking'?T('Returning to the engagement pose. Keep clear and leave the hold button untouched.','正在回到本轮接合姿态，请远离运动范围，勿碰悬停按键。'):st.state==='resuming'?T('Waiting for confirmation from the controller. Stay clear.','等待控制器确认恢复，请远离运动范围。'):st.state==='stopping'?T('Waiting for shutdown. Support the arms.','等待停机，请支撑机械臂。'):st.state==='running'?(st.action==='trial'?T('Test each axis separately, then close, open and close the grip. Check hold twice if fitted. Park and support before stopping.','逐个试动各轴，夹爪完成合、开、合。有悬停时测试两次锁定和解锁。回折并支撑后再停止。'):T('Closing this tab keeps the arms active. Stop now skips the return motion.','关闭页面不会停机。直接停止会跳过回位。')):st.action==='check'?T('Move the supported leader one joint at a time.','支撑好主臂，逐一活动关节。'):T('Waiting for the controller. Keep clear.','等待控制器反馈，请保持距离。');
+  const underway=st.state==='parking'?T('Returning to the engagement pose. Keep clear and leave the hold button untouched.','正在回到本轮接合姿态，请远离运动范围，勿碰悬停按键。'):st.state==='resuming'?T('Waiting for confirmation from the controller. Stay clear.','等待控制器确认恢复，请远离运动范围。'):st.state==='stopping'?T('Waiting for shutdown. Support the arms.','等待停机，请支撑机械臂。'):st.state==='running'?(st.action==='trial'?T('Test each axis separately, then close, open and close the grip. Check hold twice if fitted. Park and support before stopping.','逐个试动各轴，夹爪完成合、开、合。有悬停时测试两次锁定和解锁。回折并支撑后再停止。'):T('Closing this tab keeps the arms active. Stop now skips the return motion.','关闭页面不会停机。直接停止会跳过回位。')):st.action==='check'?T('Support the leader. If fitted, briefly tap the hold button twice, 2 s apart.','托稳主臂。有悬停按钮时请短按两次，间隔 2 秒。'):T('Waiting for the controller. Keep clear.','等待控制器反馈，请保持距离。');
   const align=st.state==='paused'&&isRun(st.action)&&!controlKey?
      T('Support the arms and check the connection. Realign the arms and restore the previous handle opening and hold button state. Resume appears after alignment is verified.',
        '请托稳机械臂、排查连接，重新对齐主从臂。将手柄开度和悬停按键恢复到暂停前的状态。控制器确认对齐后才会显示恢复按钮。'):'';
@@ -242,7 +261,7 @@
    '请托稳主臂并松开悬停按钮。从臂保持未使能。'):T(
    'Return the highlighted joints to their paired angles. Close the handle and hold still. Follower remains off.',
    '请将高亮关节调回配对角度，合拢手柄并保持稳定。从臂保持未使能。');
-  put('wstep',!active()?ended:pr?promptText(key):checking?(alignment?.side?sideLabel(alignment.side)+' · ':'')+instruction:align||warning||underway);
+  put('wstep',!active()?(switchResult(st)||ended):pr?promptText(key):checking?(alignment?.side?sideLabel(alignment.side)+' · ':'')+instruction:align||warning||underway);
   const rows=alignment?.rows||[];
   set('walign',!!rows.length);
   $('walignRows').replaceChildren(...rows.map((row,i)=>{
@@ -273,7 +292,7 @@
   put('wphysical',key==='enable'?last.join('\n'):[detail,cause,message].filter(Boolean).join('\n'));
   const samples=Object.entries(fresh(snap)?snap.sides||{}:{}).map(([s,d])=>{
    let t=sideLabel(s)+' · '+T('samples ','读取 ')+(d.samples||0);
-   if(Array.isArray(d.button_history)&&d.button_history.length)t+='   ID 7 '+d.button_history.join(' → ')+'° · '+(d.button==='locked'?T('Hold','悬停'):d.button==='unlocked'?T('Released','已释放'):T('Pending','待确认'));
+   if(Array.isArray(d.button_history)&&d.button_history.length)t+='   ID 7 '+d.button_history.join(' → ')+'°'+(st.action==='check'?T(' · signal only',' · 仅读信号'):' · '+(d.button==='locked'?T('Hold','悬停'):d.button==='unlocked'?T('Released','已释放'):T('Pending','待确认')));
    if(Array.isArray(d.limited_axes)&&d.limited_axes.length)t+='   '+T('At limit ','到达行程边界 ')+d.limited_axes.map(i=>'J'+(i+1)).join(', ');
    if(d.tested)t+='   '+T('axes ','已测轴 ')+d.tested.join(', ')+'   '+T('grip ','夹爪 ')+d.hand_phase+'/3   '+T('hold ','锁定 ')+d.lock_cycles+'   '+(d.parked?T('parked','已回折'):T('away','未回折'));
    return t

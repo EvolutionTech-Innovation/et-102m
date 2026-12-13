@@ -228,7 +228,31 @@ def pair(args, config):
     print("Saved", CONFIG, "Run check, then trial.")
 
 
+def switch_hint(trace):
+    """Read-only check. Assumes two brief taps with a two-second pause.
+    A long physical press can mimic a retained level. Never switch live modes.
+    """
+    if len(trace) < 3 or trace[0][1] or trace[-1][1]:
+        return "unclear"
+    edges = [trace[0]]
+    for (before, _), (now, high) in zip(trace, trace[1:]):
+        if not 0 < now - before <= 0.10:
+            return "unclear"
+        if high != edges[-1][1]:
+            edges.append((now, high))
+    if len(edges) < 3 or edges[1][0] - edges[0][0] < 0.15 or trace[-1][0] - edges[-1][0] < 0.3:
+        return "unclear"
+    widths = [end[0] - start[0] for start, end in zip(edges[1::2], edges[2::2])]
+    if len(widths) == 1 and widths[0] >= 1.2:
+        return "latching"
+    if (len(widths) == 2 and all(0.035 <= width <= 0.65 for width in widths)
+            and edges[3][0] - edges[2][0] >= 1.0):
+        return "momentary"
+    return "unclear"
+
+
 def check(config, seconds):
+    traces = {side: [] for side in config}
     stats = {}
     seen_ports = set()
     seen_buses = set()
@@ -250,7 +274,9 @@ def check(config, seconds):
                 try:
                     sample = leader.read()
                     if leader.mode != "off":
-                        locked = leader.decoder.update(sample["button_raw"], time.monotonic())
+                        now = time.monotonic()
+                        locked = leader.decoder.update(sample["button_raw"], now)
+                        traces[side].append((now, leader.decoder.last == 180))
                         stats[side]["button"] = "locked" if locked else "unlocked"
                     stats[side]["state"] = "reading"
                 except Gap:
@@ -279,3 +305,6 @@ def check(config, seconds):
         print(json.dumps(stats, indent=2))
         if not passed:
             raise RuntimeError("Incomplete leader samples. Inspect the indicated link before enabling.")
+        for side, trace in traces.items():
+            if trace:
+                print("ET_SWITCH", side, config[side]["button"], switch_hint(trace), flush=True)

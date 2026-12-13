@@ -42,6 +42,25 @@ def sample(n, axis=0.0, handle=0.0):
     )
 
 
+class TestSwitchHint(unittest.TestCase):
+    def hint(self, *intervals, gap=False):
+        from equipment import switch_hint
+        return switch_hint([(i / 100, any(a <= i < b for a, b in intervals))
+                            for i in range(650) if not gap or i not in range(230, 270)])
+
+    def test_retained_signal(self):
+        self.assertEqual(self.hint((100, 562)), "latching")
+
+    def test_two_momentary_taps(self):
+        self.assertEqual(self.hint((100, 112), (311, 331)), "momentary")
+
+    def test_ambiguous_samples(self):
+        for intervals in ([], [(100, 115)], [(0, 150)], [(10, 355)], [(100, 649)],
+                          [(100, 110), (114, 123)], [(100, 181)], [(100, 101), (300, 301)]):
+            self.assertEqual(self.hint(*intervals), "unclear")
+        self.assertEqual(self.hint((100, 562), gap=True), "unclear")
+
+
 class TestSerial(unittest.TestCase):
     def test_continuous_100hz_momentary(self):
         for low in (0, 90):

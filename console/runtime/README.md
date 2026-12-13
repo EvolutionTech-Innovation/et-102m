@@ -62,7 +62,7 @@ python evt.py pair right --port "$LEADER" --can-serial "$ADAPTER" --button latch
 python evt.py check --side right --seconds 15
 ```
 
-With YAM off, use Check input. Press and release the button twice, one second apart. Watch the ID 7 signal history. If the first tap remains at 180° until the second tap, choose **latching**. If it drops back immediately on release, choose **momentary**. The Guided trial switch menu can change a fitted button type for one side. PASS saves it.
+With YAM off, use Check input. Tap the button twice, two seconds apart, releasing promptly each time. After a complete check, ET_SWITCH lists the side, saved mode and suggested mode. Hold duration alone cannot identify the board. Repeat the two taps if you held the button, saw a gap, or received an unclear result. This check never changes a setting or applies torque. Watch the ID 7 signal history. If the first tap remains at 180° until the second tap, choose **latching**. If it drops back immediately on release, choose **momentary**. The Guided trial switch menu can change a fitted button type for one side. PASS saves it.
 
 Choose **latching** for 180° locked and 90° or 0° unlocked. Choose **momentary** for a pulse returning to 0° with each press alternating hold and release. Leave at least 150 ms between release and the next press. Choose **off** only for a unit deliberately supplied without a connected ID 7 board. A failed board that remains connected can still disrupt other IDs. Confirm hardware type with your supplier if uncertain.
 
