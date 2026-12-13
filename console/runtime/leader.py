@@ -197,6 +197,10 @@ class Leader:
         st["complete"] += 1
         if 7 in replies:
             st["button_level_deg"] = level(replies[7])
+            levels = st.setdefault("button_history", [])
+            if not levels or levels[-1] != st["button_level_deg"]:
+                levels.append(st["button_level_deg"])
+                del levels[:-8]
         return dict(
             position=list(map(math.radians, angles)),
             source_id=st["samples"],

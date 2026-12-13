@@ -274,6 +274,8 @@ def snapshot():
                         "samples",
                         "angles_deg",
                         "button",
+                        "button_history",
+                        "limited_axes",
                         "error",
                         "yam",
                         "tested",

@@ -136,7 +136,7 @@
    open:T('3 / 4   Open the handle fully.','3 / 4   将手柄完全张开。'),
    reclose:T('4 / 4   Close the handle again.','4 / 4   再次完全合拢手柄。'),
    save:T('Type '+s+' to replace this side’s pairing. A new trial will be required.','输入 '+s+' 保存并替换这一侧的配对。保存后须重新试动。'),
-   enable:T('Check the actual devices below. Clear all motion paths and both grippers. A trained operator must be at the physical stop. Type ENABLE to apply power and cycle the gripper(s).','逐项核对下方实际设备。现场人员守在实体急停旁，确认运动范围和夹爪清空。输入 ENABLE 后会使能电机，夹爪将自动开合。'),
+   enable:(state?.action==='trial'?T('Full travel and normal speed. Start with small movements. ','试动采用正式行程和速度，请先小幅操作。'):'')+T('Check the actual devices below. Clear all motion paths and both grippers. A trained operator must be at the physical stop. Type ENABLE to apply power and cycle the gripper(s).','逐项核对下方实际设备。现场人员守在实体急停旁，确认运动范围和夹爪清空。输入 ENABLE 后会使能电机，夹爪将自动开合。'),
    pass:T('Confirm the correct side, all directions, full grip movement, hold if fitted, and torque off. Type PASS only after verifying the physical result. Otherwise cancel.','现场确认左右、各轴方向、夹爪开合、悬停（如有）及停机卸力。全部符合才输入 PASS，否则取消。')
   })[key]||'';
  }
@@ -160,11 +160,14 @@
   if(!act)return;
   all('.pairField').forEach(e=>e.hidden=!pairing);
   set('wrenewRow',act==='trial');
+  const mode=plan?.sides?.[chosen()]?.button;
+  set('wholdRow',act==='trial'&&['latching','momentary'].includes(mode));
+  put('wholdSaved',mode==='latching'?T('Saved · latching','已保存 · 自锁式'):T('Saved · momentary','已保存 · 瞬时式'));
   $('whelp').href=isRun(act)?'#daily':'#pair';
   put('wexplain',({
    pair:T('Use the labels on the hardware. You will capture four handle positions without changing motor zeros.','按实物标签选择接口。接下来采集四次手柄位置，不写电机零点。'),
    check:T('Read the paired leader for 15 seconds. Verify each direction and the button. No YAM commands.','只读取已配对主臂 15 秒。逐轴核对方向和悬停按钮，不向 YAM 发控制命令。'),
-   trial:T('Fold and support both arms in matching poses. The first trial measures this YAM automatically. ENABLE cycles the gripper and revokes prior approval. PASS saves the reference.','主从臂对齐回折并托稳，合拢手柄。首次试动会自动测量本侧基准。ENABLE 后夹爪全程开合，上次验收失效。通过 PASS 才保存基准。'),
+   trial:T('Full travel and speed as in daily use. Begin with small movements. Fold and support both arms. ENABLE cycles the gripper and revokes prior approval. PASS saves the calibration and switch type.','与正式遥操相同行程和速度，请先小幅试动。主从臂对齐回折并托稳，手柄合拢。ENABLE 后夹爪全程开合，上次验收失效。PASS 后保存标定和按钮类型。'),
    restart:T('Check the selected pairs and restore their CAN links if needed. Ubuntu may ask for permission. Type ENABLE only after the checks. The grippers will cycle.','先检查所选配对，必要时尝试恢复已配对的 CAN 连接，Ubuntu 可能请求授权。检查通过后需输入 ENABLE，夹爪会自动开合。'),
    run:T('The controller checks calibration and hardware before asking for ENABLE. A full gripper cycle follows confirmation.','控制器会先核对标定与硬件。通过后需手动输入 ENABLE，夹爪会全程开合。')
   })[act]);
@@ -182,7 +185,7 @@
  function menus(reset=false){
   if(!planAction)return;
   const sides=isRun(planAction)?['auto','both','left','right']:planAction==='check'?['left','right','both']:['left','right'];
-  if(reset)$('wrenew').checked=false;
+  if(reset){$('wrenew').checked=false;$('whold').value=''}
   if(reset)for(const k of ['wside','wusb','wcan','wbutton'])$(k).value='';
   selectMenu('wside',sides.map(s=>[s,sideLabel(s)]));
   const placeholder=['',T('Choose from labels','按实物标签选择')];
@@ -270,6 +273,8 @@
   put('wphysical',key==='enable'?last.join('\n'):[detail,cause,message].filter(Boolean).join('\n'));
   const samples=Object.entries(fresh(snap)?snap.sides||{}:{}).map(([s,d])=>{
    let t=sideLabel(s)+' · '+T('samples ','读取 ')+(d.samples||0);
+   if(Array.isArray(d.button_history)&&d.button_history.length)t+='   ID 7 '+d.button_history.join(' → ')+'° · '+(d.button==='locked'?T('Hold','悬停'):d.button==='unlocked'?T('Released','已释放'):T('Pending','待确认'));
+   if(Array.isArray(d.limited_axes)&&d.limited_axes.length)t+='   '+T('At limit ','到达行程边界 ')+d.limited_axes.map(i=>'J'+(i+1)).join(', ');
    if(d.tested)t+='   '+T('axes ','已测轴 ')+d.tested.join(', ')+'   '+T('grip ','夹爪 ')+d.hand_phase+'/3   '+T('hold ','锁定 ')+d.lock_cycles+'   '+(d.parked?T('parked','已回折'):T('away','未回折'));
    return t
   });
@@ -393,11 +398,12 @@
  });
  $('wback').onclick=()=>{planAction='';error='';paint()};
  $('wconfirmed').onchange=setupText;
- $('wrenew').onchange=()=>{$('wconfirmed').checked=false;setupText()};
- for(const id of ['wside','wusb','wcan','wbutton'])$(id).onchange=()=>{$('wrenew').checked=false;$('wconfirmed').checked=false;setupText()};
+ $('whold').onchange=$('wrenew').onchange=()=>{$('wconfirmed').checked=false;setupText()};
+ for(const id of ['wside','wusb','wcan','wbutton'])$(id).onchange=()=>{$('whold').value='';$('wrenew').checked=false;$('wconfirmed').checked=false;setupText()};
  $('wbegin').onclick=()=>{
   if($('wbegin').disabled||!planAction||!$('wconfirmed').checked||!ready)return;
   const body={action:planAction,side:chosen()};
+  if(planAction==='trial'&&!$('wholdRow').hidden&&$('whold').value)body.hold=$('whold').value;
   if(planAction==='trial'&&$('wrenew').checked)body.reference='renew';
   if(planAction==='pair')Object.assign(body,{port:$('wusb').value,serial:$('wcan').value,button:$('wbutton').value});
   $('wconfirmed').checked=false;send(body)

@@ -509,7 +509,8 @@ def start(mode, selected, config, *, expected_channels=None, recalibrate=False):
             check = dict(cfg, follower_reference_deg=pending[side]) if trial else cfg
             require_fold(check, channels[side])
         if trial:
-            for cfg in selected.values():
+            for side, cfg in selected.items():
+                config[side].pop("verified", None)
                 cfg.pop("verified", None)
             save(CONFIG, config)
             # The candidate lives only in the running trial. Commit it with PASS.

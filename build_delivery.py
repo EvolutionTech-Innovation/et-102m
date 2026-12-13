@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble the ET-102M RC10 customer kit from a single checked source snapshot."""
+"""Assemble the ET-102M RC11 customer kit from a single checked source snapshot."""
 from __future__ import annotations
 
 import argparse
@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 SOURCE = HERE / "console"
 BUSINESS = HERE
 CARD = SOURCE / "ET-102M_Cable_Guide.pdf"
-VERSION = "1.0.0-rc10"
+VERSION = "1.0.0-rc11"
 ARCHIVE = f"EvolutionTech_ET-102M_YAM_v{VERSION}.zip"
 OFFLINE = "ET-102M_3D_Offline.html"
 STAMP = (2026, 12, 13, 0, 0, 0)
@@ -84,11 +84,11 @@ def manifest(files):
 
 def validate(files):
     missing, extra = (REQUIRED | {"SHA256SUMS"}) - files.keys(), files.keys() - ALLOWED
-    check(not missing and not extra, f"Check RC10 payload. Missing {sorted(missing)}, unexpected {sorted(extra)}")
+    check(not missing and not extra, f"Check RC11 payload. Missing {sorted(missing)}, unexpected {sorted(extra)}")
     if OPTIONAL.intersection(files) or re.search(
             rb"^\s*(?:from motion import|import motion)\b", files["runtime/session.py"], re.M):
         check(OPTIONAL.issubset(files), "Keep the motion module and its offline tests together")
-    check(files["SHA256SUMS"] == manifest(files), "Invalid RC10 content manifest")
+    check(files["SHA256SUMS"] == manifest(files), "Invalid RC11 content manifest")
     for name, data in files.items():
         check(not LEAK.search(data), f"Check private material in {name}")
         if name.endswith(".py"):
@@ -120,7 +120,7 @@ def unpack_kit(raw):
         for info in z.infolist():
             name = info.filename.removeprefix("ET-102M/")
             check(info.filename == "ET-102M/" + name and name in ALLOWED and name not in files,
-                  "Invalid or duplicate RC10 ZIP entry")
+                  "Invalid or duplicate RC11 ZIP entry")
             check(stat.S_ISREG(info.external_attr >> 16), f"Not a regular file: {name}")
             files[name] = z.read(info)
     validate(files)
@@ -160,7 +160,7 @@ def pack(stage, files):
     raw = stream.getvalue()
     check(unpack_kit(raw) == files, "Failed round-trip verification")
     (stage / ARCHIVE).write_bytes(raw)
-    print(f"RC10 kit: {len(files)-1} files plus manifest, {len(raw)} ZIP bytes", flush=True)
+    print(f"RC11 kit: {len(files)-1} files plus manifest, {len(raw)} ZIP bytes", flush=True)
     return digest(raw)
 
 

@@ -58,6 +58,13 @@ class TestSerial(unittest.TestCase):
             value = 180 if (i // 40) % 2 else 90
             self.assertEqual(value == 180, b.update(value, i * 0.01))
 
+    def test_two_presses_latching_board(self):
+        for mode, expected in [("latching", [False, True, False, True, False]),
+                               ("momentary", [False, True, True, False, False])]:
+            b = Button(mode)
+            self.assertEqual([b.update(raw, i * 0.5) for i, raw in enumerate([0, 180, 90, 180, 0])],
+                             expected)
+
     def test_rejects_stuck_button(self):
         with self.assertRaises(ValueError):
             Button("momentary").update(180, 0)
@@ -147,18 +154,32 @@ class TestControl(unittest.TestCase):
             q[j] = sgn * 0.06
             self.assertAlmostEqual(m.map_position(q)[j], 0.06)
             q[j] *= 10
-            self.assertAlmostEqual(m.map_position(q)[j], math.radians(8))
+            self.assertAlmostEqual(m.map_position(q)[j], 0.60)
+
+    def test_trial_and_daily_share_one_motion_profile(self):
+        cfg = dict(DEFAULT, follower_reference_deg=[-1.13, 0.05, 0.14, -4.47, 1.65, 0.69])
+        cfg["verified"] = digest(cfg)
+        trial, daily = mapping(cfg, True), mapping(cfg, False)
+        for m in trial, daily:
+            self.assertEqual(m.limits, LIMITS)
+            self.assertEqual(m.velocity_limit, [1.0] * 6)
+            self.assertIsNone(m.grip_velocity)
+        for angle in (-35, -20, -10, 0, 10, 20, 35):
+            raw = [0, 0, 0, math.radians(angle), 0, 0, 0]
+            self.assertEqual(trial.map_details(raw), daily.map_details(raw))
+            self.assertAlmostEqual(math.degrees(trial.map_position(raw)[3]), -4.47 - angle)
 
     def test_saturated_joint_returns_without_stopping_other_axes(self):
-        for i in range(1, 71):
-            reading = sample(i, -math.radians(8.4))
-            reading["position"][4] = 0.06
+        high = LIMITS[0][1]
+        for i in range(1, 341):
+            reading = sample(i, -min(i * 0.01, high + math.radians(0.4)))
+            reading["position"][4] = 0.06 if i < 330 else 0.09
             q = self.target.step(reading, False, self.t + i * 0.01)
         self.assertEqual(self.target.limited, [0])
-        self.assertAlmostEqual(q[0], math.radians(8))
-        self.assertAlmostEqual(q[4], 0.06)
-        q = self.target.step(sample(71, -math.radians(7.5)), False, self.t + 0.71)
-        self.assertLess(q[0], math.radians(8))
+        self.assertAlmostEqual(q[0], high)
+        self.assertAlmostEqual(q[4], 0.09)
+        q = self.target.step(sample(341, -high + math.radians(0.5)), False, self.t + 3.41)
+        self.assertLess(q[0], high)
         self.assertFalse(self.target.limited)
 
     def test_hold_and_unlock(self):

@@ -103,6 +103,7 @@
 <label class="pairField"><span data-t="Hold button|悬停按钮"></span><select id="wbutton"><option value="" data-t="Choose type|选择类型"></option><option value="latching" data-t="Latching|自锁式"></option><option value="momentary" data-t="Momentary|瞬时式"></option><option value="off" data-t="Not fitted|未安装"></option></select></label>
 </div>
 <p id="wexplain"></p>
+<label id="wholdRow" hidden><span data-t="Hold switch|悬停按钮"></span> <select id="whold" autocomplete="off"><option value="" id="wholdSaved"></option><option value="latching" data-t="State retained after release|松手后信号保持（自锁式）"></option><option value="momentary" data-t="Signal resets after release|松手后信号回落（瞬时式）"></option></select></label>
 <label class="check" id="wrenewRow" hidden><input type="checkbox" id="wrenew" autocomplete="off"><span data-t="Maintenance only · Recalibrate this YAM with the same hardware|仅维护时使用 · 原设备重新标定本侧 YAM"></span></label>
 <label class="check"><input type="checkbox" id="wconfirmed" autocomplete="off"><span id="wsafety"></span></label>
 <div class="actions"><button class="primary" id="wbegin"></button><button id="wback" data-t="Back|返回"></button><a id="whelp" class="link" href="#pair" data-t="Instructions ↗|查看步骤 ↗"></a></div>
@@ -171,7 +172,7 @@
 <details class="cli"><summary data-t="Terminal alternative|使用终端操作"></summary><p data-t="In the activated runtime terminal, inspect the saved pairs first.|在已激活的 runtime 终端先核对配对结果。"></p><pre>python evt.py adapt</pre>
 <p data-t="After a witnessed trial, park the arms, clear the workspace and keep the physical stop in reach. Follow the prompts. The grippers will cycle after ENABLE.|逐侧试动验收后，将手臂置于待机位，清空工作区，现场人员随时可急停。按终端提示操作，输入 ENABLE 后夹爪会自动开合。"></p><pre>python evt.py adapt --run</pre>
 <a class="link" href="#daily" data-t="Daily operation ↗|日常操作 ↗"></a></details></section>
-<section id="guide" class="page inner" hidden><div class="heading"><h2 data-t="Guide|使用指南"></h2><span class="kicker">ET-102M &nbsp; / &nbsp; RC10</span></div><div id="manual"></div><div id="credits"></div></section>
+<section id="guide" class="page inner" hidden><div class="heading"><h2 data-t="Guide|使用指南"></h2><span class="kicker">ET-102M &nbsp; / &nbsp; RC11</span></div><div id="manual"></div><div id="credits"></div></section>
 </main>
 <dialog id="modal"><div class="between"><h3 data-t="Scan a leader|扫描主臂"></h3><button id="close" data-tip="Close|关闭">×</button></div>
 <div id="offline" hidden><p data-t="USB scanning requires the installed kit. Run this command in its top folder and open the local address shown.|当前是离线视图。要读取 USB，请在完整安装包根目录运行下方命令，打开终端显示的本机网址。"></p><pre>bash support.sh</pre><a class="link" href="#install" data-t="Installation guide ↗|安装指南 ↗"></a></div>

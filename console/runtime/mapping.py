@@ -211,12 +211,9 @@ def folded_ok(actual_rad, reference_rad):
 
 
 def build_mapping(config, limits, trial):
-    # Limit the commissioning trial in YAM coordinates. Production uses XML ranges.
-    travel = math.radians(FOLD_CAP_DEG)
+    # The folded envelope only validates the startup posture. Once engaged,
+    # both workflows use the same XML travel and production motion profile.
     follower = list(map(math.radians, follower_reference(config)))
-    if trial:
-        limits = [[max(lo, -travel, q - travel), min(hi, travel, q + travel)]
-                  for (lo, hi), q in zip(limits, follower)]
     closed, comfort, opened = vector(config["grip_deg"], 3)
     if not 10 <= abs(opened - closed) <= 150 or not 0.1 < (comfort - closed) / (opened - closed) < 0.95:
         raise ValueError("Handle calibration is incomplete. Repeat pairing.")
@@ -230,16 +227,16 @@ def build_mapping(config, limits, trial):
         leader_reference_rad=list(map(math.radians, ref)),
         follower_reference_rad=follower,
         software_limits_rad=limits,
-        velocity_limits_rad_s=[0.25 if trial else 1.0] * 6,
+        velocity_limits_rad_s=[1.0] * 6,
         gripper_closed_raw_rad=math.radians(closed),
         gripper_open_raw_rad=math.radians(opened),
         gripper_closed_deadband_raw_rad=math.radians(closed + 0.04 * (opened - closed)),
         gripper_comfort_raw_rad=math.radians(comfort),
         gripper_comfort_target=0.70,
-        gripper_velocity_limit_per_s=1.0 if trial else None,
+        gripper_velocity_limit_per_s=None,
     )
     if trial:
-        # Isolated bounded first-use mapping. Production requires separate approval.
+        # First-use evidence is collected with the same motion profile. Production requires separate approval.
         instance = JointMapping.__new__(JointMapping)
         instance._load(data)
         return instance

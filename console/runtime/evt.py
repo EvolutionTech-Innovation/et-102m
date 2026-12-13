@@ -126,6 +126,8 @@ def main():
         p = sub.add_parser(mode, help=label)
         p.add_argument("--side", choices=SIDES if mode == "trial" else (*SIDES, "both"), required=True)
         if mode == "trial":
+            p.add_argument("--hold-mode", choices=("latching", "momentary"),
+                           help="Test a fitted switch type. Commit only after PASS.")
             p.add_argument("--recalibrate-yam", action="store_true",
                            help="Re-measure only this follower reference. Requires witnessed PASS.")
         if mode == "check":
@@ -174,6 +176,12 @@ def main():
         if any(side not in config for side in sides):
             raise ValueError("Run pair for every selected side first.")
         selected = {s: config[s] for s in sides}
+        if args.mode == "trial" and args.hold_mode is not None:
+            original = selected[args.side]
+            if original["button"] not in ("latching", "momentary"):
+                raise ValueError("Pair the installed button board before changing its mode")
+            # Temporary profile: invalidate approval on the original when enabling.
+            selected[args.side] = dict(original, button=args.hold_mode)
         if getattr(args, "recover", False):
             restore_links(selected, channels)
             if json.loads(CONFIG.read_text()) != config:

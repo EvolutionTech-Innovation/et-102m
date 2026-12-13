@@ -149,14 +149,20 @@ def _arguments(body):
             "--button",
             body["button"],
         ]
-    if action == "trial" and side in SIDES and body.get("reference") == "renew":
-        _shape(body, "side", "reference")
-        return ["trial", "--side", side, "--recalibrate-yam"]
+    if action == "trial" and side in SIDES:
+        keys = ["side"]
+        args = ["trial", "--side", side]
+        if body.get("reference") == "renew":
+            keys.append("reference")
+            args.append("--recalibrate-yam")
+        if body.get("hold") in ("latching", "momentary"):
+            keys.append("hold")
+            args.extend(["--hold-mode", body["hold"]])
+        _shape(body, *keys)
+        return args
     _shape(body, "side")
     if action == "check" and side in (*SIDES, "both"):
         return ["check", "--side", side, "--seconds", "15"]
-    if action == "trial" and side in SIDES:
-        return ["trial", "--side", side]
     if action in ("run", "restart") and side in (*SIDES, "both", "auto"):
         return ["adapt", "--side", side, "--run"] + (["--recover"] if action == "restart" else [])
     raise WizardError("Unsupported operation or side.")

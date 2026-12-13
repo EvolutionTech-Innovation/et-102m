@@ -143,6 +143,14 @@ class WizardTest(unittest.TestCase):
                          ["trial", "--side", "left", "--recalibrate-yam"])
         self.assertEqual(wizard._arguments(dict(action="trial", side="right")), ["trial", "--side", "right"])
 
+    def test_hold_mode_override_is_trial_only(self):
+        self.assertEqual(wizard._arguments(dict(action="trial", side="left", hold="latching")),
+                         ["trial", "--side", "left", "--hold-mode", "latching"])
+        for action, side, hold in [("trial", "left", "off"), ("trial", "both", "latching"),
+                                   ("restart", "left", "momentary"), ("run", "left", "latching")]:
+            with self.assertRaises(wizard.WizardError):
+                wizard._arguments(dict(action=action, side=side, hold=hold))
+
     def test_fixed_check(self):
         self.w.submit(dict(action="check", side="both"))
         result = self.wait("done")

@@ -36,9 +36,9 @@ def customer_portal(html, base):
     if not base.startswith(RELEASE):
         return html
     html = html.replace('<meta name="theme-color"', '<meta name="description" content="Explore the Evolution Tech ET-102M HD leader arm, check wiring and install the Ubuntu console for YAM teleoperation."><link rel="canonical" href="https://evolutiontech-innovation.github.io/et-102m/">\n<meta name="theme-color"')
-    html = html.replace('Open the .deb in Ubuntu and confirm installation.|首次使用请在 Ubuntu 打开 .deb 并确认安装。','RC10 prerelease · Open the .deb in Ubuntu.|RC10 预发布版 · 请在 Ubuntu 打开 .deb。')
-    html = html.replace('The installer detects your Ubuntu version automatically.|安装程序会自动识别 Ubuntu 版本。','RC10 prerelease · Free download, no sign-in. |RC10 预发布版 · 免登录下载。')
-    return html.replace('SHA256SUMS ↓</a></p>', 'SHA256SUMS ↓</a></p>\n      <p class="sub"><a class="link" href="https://github.com/EvolutionTech-Innovation/et-102m" data-t="Source code ↗|源代码 ↗"></a> · <a class="link" href="https://github.com/EvolutionTech-Innovation/et-102m/blob/main/RELEASE.md" data-t="RC10 release notes ↗|RC10 发布说明 ↗"></a></p>')
+    html = html.replace('Open the .deb in Ubuntu and confirm installation.|首次使用请在 Ubuntu 打开 .deb 并确认安装。','RC11 prerelease · Open the .deb in Ubuntu.|RC11 预发布版 · 请在 Ubuntu 打开 .deb。')
+    html = html.replace('The installer detects your Ubuntu version automatically.|安装程序会自动识别 Ubuntu 版本。','RC11 prerelease · Free download, no sign-in. |RC11 预发布版 · 免登录下载。')
+    return html.replace('SHA256SUMS ↓</a></p>', 'SHA256SUMS ↓</a></p>\n      <p class="sub"><a class="link" href="https://github.com/EvolutionTech-Innovation/et-102m" data-t="Source code ↗|源代码 ↗"></a> · <a class="link" href="https://github.com/EvolutionTech-Innovation/et-102m/blob/main/RELEASE.md" data-t="RC11 release notes ↗|RC11 发布说明 ↗"></a></p>')
 
 
 def replace_block(src, start, end, replacement=''):
@@ -74,7 +74,7 @@ def public_guides(js):
                  if english else '<p><a href="#download">安装 Ubuntu 版</a>，从应用菜单启动。请在本机控制台完成实机检测与遥操。本网站仅展示示例和已保存报告。</p>')
         source = replace_block(source, '<p>Extract the full kit' if english else '<p>在连接机械臂的电脑上完整解压套件',
                                '</details>', intro + '\n')
-        source = source.replace(' · RC10', '').replace('RC10 版本', '软件版本').replace('RC10,', 'app version,')
+        source = source.replace(' · RC11', '').replace('RC11 版本', '软件版本').replace('RC11,', 'app version,')
         source = source.replace(' Only then press <kbd>Ctrl+C</kbd> in the service terminal to exit.', '').replace('确认停稳后，才可在服务终端按 <kbd>Ctrl+C</kbd> 退出。','')
         source = re.sub(r'<a href="#(?:yam|teleop|diagnostics)">([^<]+)</a>', r'<b>\1</b>', source)
         guides[lang] = source
@@ -112,7 +112,7 @@ def main():
                'data-t="Ubuntu app ↗|安装应用 ↗"></a></div>')
     html = replace_block(html, '<section id="yam"', '<section id="guide"', heading + viewer + '</section>\n' + downloads)
     html = replace_block(html, '<dialog id="modal">', '<script src="model/yam.js">')
-    html = html.replace('<script src="station.js"></script>', '').replace(' &nbsp; / &nbsp; RC10','')
+    html = html.replace('<script src="station.js"></script>', '').replace(' &nbsp; / &nbsp; RC11','')
     licenses = '\n\n'.join((web / name).read_text(encoding='utf-8') for name in ('../NOTICE', '../ET-102M-Terms.txt', '../runtime/vendor/I2RT-LICENSE', 'model/MODEL.md', 'model/THIRD_PARTY.txt', '../runtime/LICENSE'))
     html = html.replace('<div id="credits"></div>', '<div id="credits"><details><summary data-t="Model credits and licenses|模型来源与许可"></summary><pre>'+escape(licenses)+'</pre></details></div>')
     html = customer_portal(html, args.download_base)
