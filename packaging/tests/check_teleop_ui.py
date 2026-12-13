@@ -24,6 +24,7 @@ class Fixture:
         self.web = web.resolve()
         self.page = page
         self.seq = 0
+        self.buttons = {}
         self.posts = []
         self.errors = []
         self.mode = 'idle'
@@ -115,6 +116,8 @@ class Fixture:
         assert name == 'api/adapt', name
         sides = {key: dict(paired=True, verified=True, issues=[], leader_present=True, channel=f'can{i}')
                  for i, key in enumerate(('left', 'right'))}
+        for side, mode in self.buttons.items():
+            sides[side].update(paired=mode is not None, button=mode, verified=False)
         return route.fulfill(json=dict(schema=1, ready=True, selected=['left', 'right'], issues=[], sides=sides))
 
     def refresh(self, mode=None, issue=''):
@@ -129,6 +132,41 @@ class Fixture:
         assert not self.errors, self.errors
         if directory:
             p.screenshot(path=str(directory / (name + '.png')), full_page=True)
+
+
+def pairing_modes(browser, args, locale):
+    p = browser.new_page(locale=locale, service_workers='block')
+    f = Fixture(p, args.web)
+    f.buttons = dict(left=None, right=None)
+    p.goto(ORIGIN + '#yam')
+    p.click('[data-job="pair"]')
+    p.wait_for_function("document.querySelector('#wbutton').value === 'momentary'")
+    assert p.input_value('#wside') == 'left'
+    p.select_option('#wbutton', 'latching')
+    p.select_option('#wside', 'right')
+    assert p.input_value('#wbutton') == 'momentary'
+    p.select_option('#wbutton', 'off')
+    p.select_option('#wside', 'left')
+    assert p.input_value('#wbutton') == 'latching'
+    p.evaluate('window.stationUI.refreshText()')
+    assert p.input_value('#wbutton') == 'latching'
+    p.select_option('#wside', 'right')
+    assert p.input_value('#wbutton') == 'off'
+    p.click('#wback')
+    p.click('[data-job="pair"]')
+    assert p.input_value('#wbutton') == 'momentary'
+    f.buttons = dict(left='latching', right='off')
+    p.reload()
+    p.click('[data-job="pair"]')
+    p.wait_for_function("document.querySelector('#wbutton').value === 'latching'")
+    p.select_option('#wside', 'right')
+    assert p.input_value('#wbutton') == 'off'
+    p.select_option('#wbutton', 'momentary')
+    p.evaluate('loadPlan()')
+    assert p.input_value('#wbutton') == 'momentary'
+    assert p.is_disabled('#wbegin') and not p.is_checked('#wconfirmed')
+    assert not f.posts and not f.errors, f.errors
+    p.close()
 
 
 def workflow(browser, args):
@@ -323,6 +361,9 @@ def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get('ET_CHROME') or None,
                                      args=['--enable-unsafe-swiftshader'] if args.webgl else ['--disable-webgl'])
+        for locale in ('en', 'zh-CN'):
+            pairing_modes(browser, args, locale)
+        print('PASS  EN/ZH pairing defaults, manual choices and saved sides')
         trial_return(browser, args)
         workflow(browser, args)
         narrow(browser, args, 320, 'en')

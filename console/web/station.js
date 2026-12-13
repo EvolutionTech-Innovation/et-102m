@@ -34,7 +34,22 @@
   all('[data-job]').forEach(b=>b.hidden=tele!==isRun(b.dataset.job));
   set('wpairHelp',tele);
  }
+ // Defaults are per side and scoped to this pairing form. A late plan
+ // response must never discard an explicit choice or silently confirm it.
+ const pairChoices=new Map();
+ function syncPairButton(){
+  if(planAction!=='pair')return;
+  const side=chosen(), saved=plan?.sides?.[side];
+  const preset=saved?.paired===false?'momentary':saved?.button;
+  const value=pairChoices.get(side)??(['momentary','latching','off'].includes(preset)?preset:'');
+  if($('wbutton').value!==value){
+   $('wbutton').value=value;
+   $('wconfirmed').checked=false;
+   setupText();
+  }
+ }
  function refreshLinks(){
+  syncPairButton();
   const show=daily()&&!dev?.inspection;
   set('wconnections',show);
   if(!show)return;
@@ -147,7 +162,7 @@
    open:T('3 / 4   Open the handle fully.','3 / 4   将手柄完全张开。'),
    reclose:T('4 / 4   Close the handle again.','4 / 4   再次完全合拢手柄。'),
    save:T('Type '+s+' to replace this side’s pairing. A new trial will be required.','输入 '+s+' 保存并替换这一侧的配对。保存后须重新试动。'),
-   enable:T('RC16 adaptive following up to 1.6 rad/s. Keep both arms folded and still through startup. Begin with small movements. ','RC16 跟随上限已调高到 1.6 rad/s。启动时主从臂保持摆正静止，开始跟随后先小幅试动。')+T('Check the actual devices below. Clear all motion paths and both grippers. A trained operator must be at the physical stop. Type ENABLE to apply power and cycle the gripper(s).','逐项核对下方实际设备。现场人员守在实体急停旁，确认运动范围和夹爪清空。输入 ENABLE 后会使能电机，夹爪将自动开合。'),
+   enable:T('RC17 adaptive following up to 1.6 rad/s. Keep both arms folded and still through startup. Begin with small movements. ','RC17 跟随上限已调高到 1.6 rad/s。启动时主从臂保持摆正静止，开始跟随后先小幅试动。')+T('Check the actual devices below. Clear all motion paths and both grippers. A trained operator must be at the physical stop. Type ENABLE to apply power and cycle the gripper(s).','逐项核对下方实际设备。现场人员守在实体急停旁，确认运动范围和夹爪清空。输入 ENABLE 后会使能电机，夹爪将自动开合。'),
    pass:T('Confirm the correct side, all directions, full grip movement, hold if fitted, and torque off. Type PASS only after verifying the physical result. Otherwise cancel.','现场确认左右、各轴方向、夹爪开合、悬停（如有）及停机卸力。全部符合才输入 PASS，否则取消。')
   })[key]||'';
  }
@@ -197,7 +212,7 @@
   $('whelp').href=isRun(act)?'#daily':'#pair';
   const tip=act==='trial'?switchResult(state,chosen()):'';
   put('wexplain',(tip?tip+' ':'')+({
-   pair:T('Use the labels on the hardware. You will capture four handle positions without changing motor zeros.','按实物标签选择接口。接下来采集四次手柄位置，不写电机零点。'),
+   pair:T('Check the hardware labels. New pairs default to Momentary. Choose Latching if the signal stays on after release. Capture four handle positions without changing motor zeros.','按实物标签选择接口。新配对默认瞬时式，松手后信号保持请选自锁式。采集四次手柄位置，不写电机零点。'),
    check:T('Read inputs for 15 s. Check directions. If fitted, tap twice, 2 s apart. No YAM commands.','只读 15 秒。核对各轴方向。有悬停按钮时请短按两次，间隔 2 秒。不会启动 YAM。'),
    trial:T('Fold, align and support both arms. The current leader pose sets the trial reference. Begin with small movements. ENABLE cycles the gripper and revokes prior approval. PASS saves the calibration and switch type.','请将主从臂摆正对齐、托稳并合拢手柄。以当前主臂姿态标定，先小幅试动。ENABLE 后夹爪全程开合，上次验收失效。PASS 后保存标定和按钮类型。'),
    restart:T('Check the selected pairs and restore their CAN links if needed. Ubuntu may ask for permission. Type ENABLE only after the checks. The grippers will cycle.','先检查所选配对，必要时尝试恢复已配对的 CAN 连接，Ubuntu 可能请求授权。检查通过后需输入 ENABLE，夹爪会自动开合。'),
@@ -217,9 +232,10 @@
  function menus(reset=false){
   if(!planAction)return;
   const sides=planAction==='run'?['left','right']:isRun(planAction)?['auto','both','left','right']:planAction==='check'?['left','right','both']:['left','right'];
-  if(reset){$('wrenew').checked=false;$('whold').value=''}
+  if(reset){pairChoices.clear();$('wrenew').checked=false;$('whold').value=''}
   if(reset)for(const k of ['wside','wusb','wcan','wbutton'])$(k).value='';
   selectMenu('wside',sides.map(s=>[s,sideLabel(s)]));
+  syncPairButton();
   const placeholder=['',T('Choose from labels','按实物标签选择')];
   selectMenu('wusb',[placeholder,...(dev?.ports||[]).map(p=>[p.path,p.tty.split('/').pop()+' · '+p.path.split('/').pop()])]);
   selectMenu('wcan',[placeholder,...(dev?.cans||[]).map(c=>[c.serial,c.channel+' · '+c.serial+(c.up?'':' · DOWN')])]);
@@ -472,7 +488,11 @@
  $('wback').onclick=()=>{planAction='';error='';paint()};
  $('wconfirmed').onchange=setupText;
  $('whold').onchange=$('wrenew').onchange=()=>{$('wconfirmed').checked=false;setupText()};
- for(const id of ['wside','wusb','wcan','wbutton'])$(id).onchange=()=>{$('whold').value='';$('wrenew').checked=false;$('wconfirmed').checked=false;setupText()};
+ for(const id of ['wside','wusb','wcan','wbutton'])$(id).onchange=()=>{
+  if(planAction==='pair'&&id==='wbutton')pairChoices.set(chosen(),$('wbutton').value);
+  if(id==='wside')syncPairButton();
+  $('whold').value='';$('wrenew').checked=false;$('wconfirmed').checked=false;setupText()
+ };
  $('wbegin').onclick=()=>{
   if($('wbegin').disabled||!planAction||!$('wconfirmed').checked||!ready)return;
   const body={action:planAction,side:chosen()};

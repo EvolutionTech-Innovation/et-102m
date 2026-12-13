@@ -653,7 +653,7 @@ def start(mode, selected, config, *, expected_channels=None, recalibrate=False):
         log(
             "Confirm the displayed pairs. Park and support both arms, clear travel, keep E-stop in reach."
         )
-        log("RC16 adaptive following up to 1.6 rad/s. Keep still until FOLLOWING. Start with small movements.")
+        log("RC17 adaptive following up to 1.6 rad/s. Keep still until FOLLOWING. Start with small movements.")
         # Load the shutdown driver before enable so a missing dependency or
         # slow first import cannot block shutdown after physical motion.
         from i2rt.motor_drivers import dm_driver

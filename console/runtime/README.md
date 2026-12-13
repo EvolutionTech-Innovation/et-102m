@@ -169,7 +169,7 @@ If the previous shutdown is unconfirmed, the application retains `~/.local/state
 * **Offline development** — Copy the source kit, retain licenses and use a separate environment. From runtime, run `.venv/bin/python -B -m unittest` and `.venv/bin/python -B evt.py demo --sim`. Keep experimental software off the production workstation. Validate every change with a trained operator before deployment.
 * **Interfaces** — Start with `mapping.py` for signed SI-coordinate mapping, `equipment.py` for inventory and profile integrity, `session.py` for preflight and telemetry, and `commissioning.py` for witnessed trial evidence. For a read-only integration consume `~/.local/state/evolution-tech/hd-status.json`, verify the session, timestamp and sequence, and treat stale data as unavailable. Avoid a second USB/CAN reader. Keep device-specific changes separate from the operator UI.
 
-## RC16 supervised return and input recovery
+## RC17 supervised return and input recovery
 
 * On a missing leader frame or a hold request during return, each participating worker stops advancing its target. Motors stay enabled while feedback and tracking remain healthy. A fault or direct stop can release torque. An unsupported arm can fall. Keep clear and have a trained operator at the physical stop.
 * Release the switch and check the connection. Each side needs three fresh, independent samples. After verifying support and clearance, explicitly confirm **Continue return and stop**. A new disturbance invalidates the old confirmation. A new return path starts from the held command with the same destination. This never restarts live following or awards trial approval.
@@ -178,7 +178,7 @@ If the previous shutdown is unconfirmed, the application retains `~/.local/state
 * The display separates command lag in degrees from the measured jaw opening. Neither is a measured time delay. Return remains capped at 0.35 rad/s. The calibrated handle curve is unchanged.
 
 
-## RC16 attended validation
+## RC17 attended validation
 
 * Each side has up to 180 seconds for alignment before power is enabled. The separate 45-second motor startup watchdog remains active. The daily preview measures the current starting poses within 8° of each saved joint, subject to the 12° absolute folded envelope and model limits for the YAM. Review both poses before ENABLE. The temporary origins are discarded on exit. The leader is checked against both the daily reference and the preview within 8°. After ENABLE, YAM drift from the preview must stay within 3° during gripper calibration. The stable leader reading at engagement sets the live origin for following and trial evidence.
 * Full tracking boost requires feedback younger than 30 ms and at most 1° behind the last command. Boost tapers to zero at 3°. Increases are ramped. Displayed rate is a command ceiling, not measured joint speed.
