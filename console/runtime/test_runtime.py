@@ -42,6 +42,25 @@ def sample(n, axis=0.0, handle=0.0):
     )
 
 
+class TestHandlePairing(unittest.TestCase):
+    def test_jitter_settles_and_median_rejects_last_sample_outlier(self):
+        import equipment
+        rows = [sample(i, axis=math.radians(x)) for i, x in enumerate([0, 6]*9+[4]*17+[7])]
+        src = SimpleNamespace(read=iter(rows).__next__)
+        self.assertAlmostEqual(equipment.stable(src, pairing=True)["angles_deg"][0], 4)
+        with self.assertRaises(equipment.UnsteadyCapture):
+            equipment.stable(SimpleNamespace(read=iter(rows[-18:]).__next__))
+
+    def test_unstable_grip_or_lock_cannot_be_accepted(self):
+        import equipment
+        rows = [sample(i, handle=math.radians(i % 2 * 2)) for i in range(54)]
+        with self.assertRaisesRegex(equipment.UnsteadyCapture, "ID 6"):
+            equipment.stable(SimpleNamespace(read=iter(rows).__next__), pairing=True)
+        rows[4]["button_raw"] = 180
+        with self.assertRaisesRegex(equipment.UnsteadyCapture, "Release hold"):
+            equipment.stable(SimpleNamespace(read=iter(rows).__next__), pairing=True)
+
+
 class TestSwitchHint(unittest.TestCase):
     def hint(self, *intervals, gap=False):
         from equipment import switch_hint

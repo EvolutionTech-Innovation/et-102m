@@ -140,30 +140,30 @@ def pairing_modes(browser, args, locale):
     f.buttons = dict(left=None, right=None)
     p.goto(ORIGIN + '#yam')
     p.click('[data-job="pair"]')
-    p.wait_for_function("document.querySelector('#wbutton').value === 'momentary'")
+    p.wait_for_function("document.querySelector('#wbutton').value === 'latching'")
     assert p.input_value('#wside') == 'left'
-    p.select_option('#wbutton', 'latching')
+    p.select_option('#wbutton', 'momentary')
     p.select_option('#wside', 'right')
-    assert p.input_value('#wbutton') == 'momentary'
+    assert p.input_value('#wbutton') == 'latching'
     p.select_option('#wbutton', 'off')
     p.select_option('#wside', 'left')
-    assert p.input_value('#wbutton') == 'latching'
+    assert p.input_value('#wbutton') == 'momentary'
     p.evaluate('window.stationUI.refreshText()')
-    assert p.input_value('#wbutton') == 'latching'
+    assert p.input_value('#wbutton') == 'momentary'
     p.select_option('#wside', 'right')
     assert p.input_value('#wbutton') == 'off'
     p.click('#wback')
     p.click('[data-job="pair"]')
-    assert p.input_value('#wbutton') == 'momentary'
-    f.buttons = dict(left='latching', right='off')
+    assert p.input_value('#wbutton') == 'latching'
+    f.buttons = dict(left='momentary', right='off')
     p.reload()
     p.click('[data-job="pair"]')
-    p.wait_for_function("document.querySelector('#wbutton').value === 'latching'")
+    p.wait_for_function("document.querySelector('#wbutton').value === 'momentary'")
     p.select_option('#wside', 'right')
     assert p.input_value('#wbutton') == 'off'
-    p.select_option('#wbutton', 'momentary')
+    p.select_option('#wbutton', 'latching')
     p.evaluate('loadPlan()')
-    assert p.input_value('#wbutton') == 'momentary'
+    assert p.input_value('#wbutton') == 'latching'
     assert p.is_disabled('#wbegin') and not p.is_checked('#wconfirmed')
     assert not f.posts and not f.errors, f.errors
     p.close()

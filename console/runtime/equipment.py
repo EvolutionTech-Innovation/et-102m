@@ -9,6 +9,7 @@ import os
 import re
 import select
 import socket
+from statistics import median
 import struct
 import subprocess
 import tempfile
@@ -17,7 +18,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from leader import MODES, Gap, Leader
-from mapping import aligned, build_mapping, pose_rows
+from mapping import aligned, build_mapping, pose_rows, vector
 
 ROOT = Path(__file__).resolve().parent
 STATE = Path.home() / ".local/state/evolution-tech"
@@ -124,7 +125,26 @@ class UnsteadyCapture(ValueError):
     """A fresh sample could not be captured while the leader was held still."""
 
 
-def stable(leader):
+HANDLE_POSE_DEG = 12.0
+HANDLE_SPREAD_DEG = 3.0
+
+
+def stable(leader, *, pairing=False):
+    if pairing:
+        # These are pose estimates only. Never synthesize a live control sample.
+        for attempt in range(3):
+            arr = [leader.read() for _ in range(18)]
+            columns = list(zip(*(vector(v["angles_deg"]) for v in arr)))
+            if any(a["button_raw"] is not None and abs(a["button_raw"] - 180) <= 5 for a in arr):
+                raise UnsteadyCapture("Release hold before retrying.|请先解除悬停，再重采本步。")
+            for i, values in enumerate(columns):
+                limit = HANDLE_SPREAD_DEG if i < 6 else 1.0
+                if max(values) - min(values) > limit + 1e-9:
+                    break
+            else:
+                angles = [median(col) for col in columns[:6]] + [columns[6][-1]]
+                return dict(angles_deg=angles, button_raw=arr[-1]["button_raw"])
+        raise UnsteadyCapture(f"Hold ID {i} steady and repeat this step.|请稳住 ID {i}，重采本步。")
     arr = [leader.read() for _ in range(18)]
     for i, values in enumerate(zip(*(v["angles_deg"] for v in arr))):
         if max(values) - min(values) > 1:
@@ -198,22 +218,32 @@ def pair(args, config):
             "fully open",
             "closed again",
         ):
-            input(f"Keep the arm folded and the handle {step}. Hold steady and press Enter. ")
-            sample = stable(leader)
-            a = sample["angles_deg"]
-            if not cfg.get("reference_deg"):
+            while True:
+                input(f"Keep the arm folded and the handle {step}. Hold steady and press Enter. ")
+                try:
+                    sample = stable(leader, pairing=True)
+                    a = sample["angles_deg"]
+                    if "reference_deg" in cfg:
+                        rows = pose_rows(cfg["reference_deg"], a, HANDLE_POSE_DEG)
+                        for i, row in enumerate(rows):
+                            if row["outside"]:
+                                detail = (f"J{i+1} (ID {i}) {row['actual']:.1f}° → "
+                                          f"{row['target']:.1f}° (Δ {row['delta']:+.1f}°)")
+                                raise UnsteadyCapture(
+                                    f"{detail}. Move closer to the first pose and retry this step."
+                                    f"|{detail}。请靠近第一步姿态，只重采本步。")
+                    if len(cfg.get("grip_deg", [])) == 3:
+                        if abs(a[6] - cfg["grip_deg"][0]) > 2:
+                            raise UnsteadyCapture("Fully close the handle and retry.|请合拢手柄，重采本步。")
+                        aligned(cfg, sample, tolerance=HANDLE_POSE_DEG)
+                except UnsteadyCapture as exc:
+                    print("ET_PAIR_RETRY", str(exc), flush=True)
+                    continue
+                break
+            if "reference_deg" not in cfg:
                 cfg.update(reference_deg=a[:6], grip_deg=[])
-            for i, row in enumerate(pose_rows(cfg["reference_deg"], a)):
-                if row["outside"]:
-                    raise ValueError(
-                        f"Keep arm joints stationary during handle calibration. J{i + 1} "
-                        f"(ID {i}): {row['actual']:.1f}°, target {row['target']:.1f}° "
-                        f"(delta {row['delta']:+.1f}°)."
-                    )
             if len(cfg["grip_deg"]) < 3:
                 cfg["grip_deg"].append(a[6])
-            else:
-                aligned(cfg, sample)
             print("Leader IDs 0–6 in degrees", a)
     mapping(cfg, True)
     if (

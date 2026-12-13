@@ -41,9 +41,12 @@ try:
         equipment.identity=lambda cfg: ("fixture0","can8")
         class Fake:
             def __init__(self,port,button):
-                self.samples=iter(x for x in [0.,30.,60.,0.] for _ in range(18))
+                poses = [(0,0),(0,30),(0,60),(0,0)]
+                if button=='latching':
+                    poses = [(3.7,0),(7.2,30),(16.0,59),(15.7,60),(-9,0),(7.2,3),(7.2,0)]
+                self.samples=iter(x for x in poses for _ in range(18))
             def read(self):
-                return dict(angles_deg=[0.]*6+[next(self.samples)],button_raw=None)
+                return dict(angles_deg=[0.]*5+list(next(self.samples)),button_raw=None)
             def close(self):
                 pass
         equipment.Leader=Fake
@@ -125,6 +128,31 @@ class WizardTest(unittest.TestCase):
         return self.w.submit(
             dict(action="answer", id=snap["id"], nonce=snap["prompt"]["nonce"], value=value)
         )
+
+    def test_handle_pairing_retries_only_the_current_step(self):
+        self.w.submit(dict(PAIR, button="latching"))
+        self.answer("closed", "")
+        self.answer("comfort", "")  # Real J6 3.7 -> 7.2 regression
+        snap = self.wait(key="open")
+        self.answer("open", "")
+        retry = self.wait(key="open")
+        self.assertIn("J6", retry["prompt"]["retry"]["zh"])
+        self.assertNotEqual(snap["prompt"]["nonce"], retry["prompt"]["nonce"])
+        with self.assertRaises(wizard.WizardError):
+            self.w.submit(dict(action="answer", id=snap["id"], nonce=snap["prompt"]["nonce"], value=""))
+        self.answer("open", "")
+        self.answer("reclose", "")
+        self.assertIn("J6", self.wait(key="reclose")["prompt"]["retry"]["en"])
+        self.answer("reclose", "")
+        self.assertIn("handle", self.wait(key="reclose")["prompt"]["retry"]["en"])
+        self.answer("reclose", "")
+        self.wait(key="save")
+        self.assertFalse((self.runtime / "paired.json").exists())
+        self.answer("save", "left")
+        self.wait("done")
+        row = json.loads((self.runtime / "paired.json").read_text())["left"]
+        self.assertEqual(row["reference_deg"][5], 3.7)
+        self.assertEqual(row["grip_deg"], [0, 30, 60])
 
     def test_real_calibration_prompts(self):
         self.assertTrue(self.w.devices()["installed"])

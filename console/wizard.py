@@ -239,6 +239,7 @@ class Wizard:
         self.prompt = self.child = self.master = None
         self.alignment = None
         self.waiting = []
+        self.pair_retry = None
         self.lines = deque(maxlen=55)
         self.tail = ""
 
@@ -400,6 +401,19 @@ class Wizard:
             raise WizardError(self.error) from exc
 
     def _protocol(self, part):
+        if part.startswith("ET_PAIR_RETRY ") and self.action == "pair":
+            # Only the immediately preceding, empty-answer pose can repeat.
+            # Never replay a response or rewind a save or enable confirmation.
+            if self.waiting and not (self.prompt or self.stopping or self.cancelled or self.closing):
+                steps = _prompts("pair", self.side)
+                index = len(steps) - len(self.waiting) - 1
+                en, sep, zh = part.removeprefix("ET_PAIR_RETRY ").partition("|")
+                if (0 <= index < 4 and self.waiting == steps[index+1:]
+                        and sep and en and zh and len(part) < 600):
+                    self.waiting.insert(0, steps[index])
+                    self.pair_retry = dict(en=en, zh=zh)
+                    self.lines.append(en + " " + zh)
+            return True
         if part.startswith(("ET_ALIGN ", "ET_ALIGN_WAIT ")):
             if self.action not in ("trial", "run", "restart") or self.enabled or self.prompt or self.stopping or self.cancelled:
                 return True
@@ -556,6 +570,9 @@ class Wizard:
         self.prompt = dict(
             key=key, text=prompt.strip(), nonce=secrets.token_hex(16), expires=self.updated + ttl
         )
+        if self.action == "pair" and self.pair_retry:
+            self.prompt["retry"] = self.pair_retry
+            self.pair_retry = None
         self.alignment = None
         self.state = "prompt"
 
