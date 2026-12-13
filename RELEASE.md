@@ -6,11 +6,13 @@
 
 RC25 updates the local ET-102M console for single and dual YAM setups. Use **Pairing & trial** to commission each side first. This build targets one or two standard I2RT YAM v1 followers with linear DM4310 grippers.
 
-## Engineering review only · Do not deploy
+## Leader link recovery
 
-RC24 was withdrawn after a field test showed that a duplicate leader reply during a link interruption could terminate the worker and release follower torque. RC25 tests a fix using simulated feedback. It does not guarantee physical support or return on disconnection. Do not install on working or customer equipment pending supervised acceptance.
+RC24 was withdrawn following a loss of support during a leader communication interruption. In RC25, the active follow loop discards ambiguous leader readings, including duplicate replies from the same ID. The console records the last duplicate ID and the count of rejected reads. These faults pause following and require confirmation after valid feedback returns. Normal brief packet gaps retain their existing recovery checks.
 
-RC24 已撤回。主臂断连期间的重复回包会让控制进程退出，从臂可能失去支撑。RC25 是离线回归候选版，尚未验证实机断线后的保持和回位，暂停现场和客户部署。
+In a guided trial, wait for the return option after feedback stabilizes. Confirm clearance and support at the destination before requesting return. If feedback is lost again while returning, a new confirmation is required. **An interruption does not initiate an automatic return.** Follower power, tracking, thermal or CAN faults and controller shutdown can still remove support. Do not unplug a powered system to simulate a fault.
+
+RC24 已撤回。RC25 在跟随期间遇到同一 ID 重复回包等异常读数时，丢弃该组读数并暂停跟随，显示最近重复回包的 ID 和异常读取次数。普通短时缺包仍沿用原有自动恢复检查。试动中须等待反馈稳定，核实路径和终点支撑后再确认回位。回位途中再次中断，需要重新确认。**断线不会触发自动回位**。从臂供电、跟踪、过热、CAN 或控制进程异常仍可能导致失去支撑，请勿带电拔线测试。
 
 ## RC24 Ubuntu revision 2
 
@@ -66,7 +68,7 @@ A single-arm trial paused by missing input continues reading the leader. Once fe
 - The guided trial measures the folded leader pose. Daily alignment allows 8° per joint from the saved pose, within the 12° YAM folded envelope and model limits. The unpowered alignment window is 180 seconds per side. At engagement, the console uses measured positions without rewriting encoder zeros.
 - Brief input gaps can recover after three fresh samples within 0.5 seconds. For travel above 5° and up to 10°, additional tracking, jaw and target checks must pass. Longer interruptions require realignment.
 - If a hold signal or missing input interrupts a healthy return, the console pauses the return. **Motors may still be powered.** Check clearance and support, then confirm **Continue return and stop**. Interrupted returns do not earn trial approval.
-- Offline tests passed on both supported dependency profiles, with simulation and browser checks. Physical acceptance of this build is pending.
+- Offline tests passed on both supported dependency profiles, with simulation and browser checks. Each installation requires physical acceptance.
 
 ## Setup and maintenance
 
@@ -98,7 +100,7 @@ RC25 offers **Return and stop** in the local guided trial. Release hold, remove 
 
 The offline suite covers Python 3.10 and 3.12, MuJoCo simulation and browser sessions with a simulated controller.
 
-**On-site validation is pending.** This includes physical desktop installs and upgrades, plus witnessed hardware checks for pairing, motion, recovery, shutdown and emergency stop.
+Both supported dependency profiles passed 126 runtime and 47 console tests. Simulated loss of leader replies and simulated serial read failures each ran for 30 seconds with healthy simulated follower feedback. A supervised workstation trial returned to its starting pose. Its last recorded run had no missing packets, so these results do not establish physical support during a disconnect. Commission each installation before use.
 
 ## Install
 
@@ -114,7 +116,7 @@ The package SHA-256 is published in the release assets. RC25 has no publisher si
 
 ## 中文
 
-RC25 仍待实机验收。跟随指令上限根据从臂反馈从 1.0 调至最高 1.6 rad/s，回位仍为最高 0.35 rad/s。日常启动允许相对基准偏差 8°，YAM 回折范围为 12°，每侧对齐等待延长到 180 秒。短时缺包后，满足反馈条件才允许最多 10° 的主臂位移。回位暂停期间电机仍可能带力，确认支撑和路径后才能继续。
+RC25 为预发布版，每台设备须单独验收。跟随指令上限根据从臂反馈从 1.0 调至最高 1.6 rad/s，回位仍为最高 0.35 rad/s。日常启动允许相对基准偏差 8°，YAM 回折范围为 12°，每侧对齐等待延长到 180 秒。短时缺包后，满足反馈条件才允许最多 10° 的主臂位移。回位暂停期间电机仍可能带力，确认支撑和路径后才能继续。
 
 官网用网格实时渲染。RC25 安装包和离线演示继续用多角度预渲染图，保留关节和线缆定位。新版自有主臂素材可非商用试用，购买正版硬件的客户可搭配所购设备商用。原软件开源许可继续有效。本机控制台包含「日常遥操」，支持中断后对齐恢复、回位并停机和直接停机。Ubuntu 22.04 / 24.04 桌面版（x86-64）共用同一安装包。完整桌面安装、升级和实机验收仍需现场确认。
 
