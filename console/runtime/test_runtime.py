@@ -401,6 +401,34 @@ class TestSupervisor(unittest.TestCase):
 
 
 class TestRegression(unittest.TestCase):
+    def test_evt_entry_bumpless_both_modes(self):
+        home = [-1.13, 0.05, 0.14, -4.47, 1.65, 0.69]
+        cfg = dict(DEFAULT, follower_reference_deg=home)
+        cfg["verified"] = digest(cfg)
+        for trial in (True, False):
+            matrix = mapping(cfg, trial)
+            entry = list(map(math.radians, home)) + [0]
+            entry[5] -= math.radians(0.02)
+            control = FollowerTarget(matrix, entry)
+            live = sample(1)
+            live["position"][4] = math.radians(-2.9)
+            control.engage(live, entry)
+            q = control.step(live, False, control.t + 0.01)
+            self.assertEqual(q[:6], entry[:6])
+            self.assertEqual(matrix.leader_reference, [0] * 6)
+            self.assertEqual(matrix.follower_reference, list(map(math.radians, home)))
+            self.assertEqual(cfg["verified"], digest(cfg))
+            next_sample = sample(2)
+            next_sample["position"][4] = math.radians(-2.8)
+            after = control.step(next_sample, False, control.t + 0.01)
+            self.assertAlmostEqual(after[4] - entry[4], math.radians(0.1))
+            with self.assertRaises(RuntimeError):
+                control.engage(next_sample, entry)
+            with self.assertRaises(ValueError):
+                FollowerTarget(matrix, entry).engage(sample(3, axis=0.4), entry)
+            with self.assertRaises(ValueError):
+                FollowerTarget(matrix, entry).engage(sample(4), [0] * 7)
+
     def test_evt_learnt_reference_no_jump_or_drift(self):
         import session
         from commissioning import TrialEvidence

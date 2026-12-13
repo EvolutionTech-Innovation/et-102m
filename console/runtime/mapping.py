@@ -1,5 +1,6 @@
 """Leading joint mapping and input recovery from the ET workstation."""
 
+import copy
 import math
 import time
 from typing import Any
@@ -284,6 +285,30 @@ class FollowerTarget:
         self.frozen = None
         self.closing = True
         self.limited = []
+
+    def engage(self, sample, measured):
+        """Anchor exactly once after paired checks. Leave saved evidence and grip untouched."""
+        if self.last is not None or getattr(self, "_engaged", False) or self.gap is not None:
+            raise RuntimeError("An active or interrupted session cannot be re-anchored")
+        leader = vector(sample["position"])[:6]
+        measured = vector(measured)
+        if not 0 <= time.time_ns() - sample["timestamp_ns"] < 100_000_000:
+            raise ValueError("Leader feedback expired")
+        if any(abs(a - b) > math.radians(PAIR_TOLERANCE_DEG)
+               for a, b in zip(leader, self.mapping.leader_reference)):
+            raise ValueError("Return the leader to its paired pose")
+        if not folded_ok(measured[:6], self.mapping.follower_reference):
+            raise ValueError("Return the follower to its calibrated folded pose")
+        held = self.mapping.hold_position(measured)
+        if any(abs(a - b) > math.radians(1) for a, b in zip(measured[:6], held[:6])):
+            raise ValueError("Measured home outside the command envelope")
+        if not -0.03 <= measured[6] <= 1.03:
+            raise ValueError("Follower gripper outside the detected endpoints")
+        self.mapping = copy.copy(self.mapping)
+        self.mapping.leader_reference = leader
+        self.mapping.follower_reference = held[:6]
+        self.q = held
+        self._engaged = True
 
     def missing(self, error, now):
         if not self.last:

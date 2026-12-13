@@ -273,6 +273,9 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
                     sample = leader.read()
                     if not control.last:
                         aligned(cfg, sample)
+                        if "follower_reference_deg" in cfg:
+                            entry = read_yam(robot, st)
+                            control.engage(sample, entry)
                     if control.gap and not control.gap.can_retry(time.monotonic()):
                         pause.set()
                         continue
