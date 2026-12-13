@@ -15,7 +15,9 @@ from equipment import (
     STATE,
     STOP,
     UnsteadyCapture,
+    YAMFeedbackUnavailable,
     aligned,
+    disabled_yam_snapshot,
     digest,
     identity,
     lock,
@@ -360,8 +362,8 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
         os._exit(code)
 
 
-def align_trial(cfg, leader):
-    """Read the leader until it is aligned, without opening the follower."""
+def align_trial(cfg, leader, channel):
+    """Verify both starting poses before offering attended enable."""
     deadline = time.monotonic() + 45
     last_error = None
     print("Align the leader with its paired pose. Hold still with the handle fully closed.", flush=True)
@@ -385,7 +387,21 @@ def align_trial(cfg, leader):
                 grip = abs(sample["angles_deg"][6] - cfg["grip_deg"][0]) > 2
                 print("ET_ALIGN " + json.dumps(dict(rows=rows, close=grip)), flush=True)
             else:
-                return
+                try:
+                    angles, temps = disabled_yam_snapshot(channel)
+                except YAMFeedbackUnavailable as exc:
+                    last_error = exc
+                    print("ET_ALIGN_WAIT follower_feedback", flush=True)
+                else:
+                    rows = pose_rows([0] * 6, angles)
+                    hot = max(temps) >= 50
+                    if not hot and not any(row["outside"] for row in rows):
+                        return
+                    axes = ", ".join(f"J{i + 1} {r['actual']:+.2f}°"
+                                     for i, r in enumerate(rows) if r["outside"])
+                    last_error = f"YAM joint deviation: {axes or 'within 3°'}. Peak temperature: {max(temps)}°C."
+                    print("ET_ALIGN " + json.dumps(dict(rows=rows, close=False, follower=True,
+                                                        peak_temp=max(temps))), flush=True)
         time.sleep(0.35)
     raise RuntimeError(f"Trial alignment timed out. {last_error}")
 
@@ -412,7 +428,7 @@ def start(mode, selected, config, *, expected_channels=None):
             ready_can(ch)
             with contextlib.closing(Leader(cfg["port"], cfg["button"])) as leader:
                 if trial and os.environ.get("ET_SESSION_ID"):
-                    align_trial(cfg, leader)
+                    align_trial(cfg, leader, ch)
                 else:
                     aligned(cfg, stable(leader))
             log(side, cfg["port"], ch, cfg["can_serial"], cfg["button"])

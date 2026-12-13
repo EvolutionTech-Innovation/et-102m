@@ -2,6 +2,7 @@
 
 import json
 import math
+import struct
 import tempfile
 import time
 import unittest
@@ -367,22 +368,51 @@ class TestRegression(unittest.TestCase):
         cfg = dict(DEFAULT, reference_deg=[0, 0, 0, 0, 2.4, 0])
         wrong = dict(angles_deg=[0, 0, 0, 0, -1.3, 0, 0], button_raw=None)
         correct = dict(angles_deg=cfg["reference_deg"] + [0], button_raw=None)
+        follower_wrong = [0, 0, 0, -4.43, 0, 0, 4]
         with (
             tempfile.TemporaryDirectory() as directory,
             patch.object(session, "STOP", Path(directory) / "STOP"),
-            patch.object(session, "stable", side_effect=[wrong, Gap([4]), UnsteadyCapture(), correct]) as read,
+            patch.object(session, "stable",
+                         side_effect=[wrong, Gap([4]), UnsteadyCapture(), correct, correct, correct]) as read,
+            patch.object(session, "disabled_yam_snapshot", side_effect=[
+                (follower_wrong, [28] * 7), ([0] * 7, [50] * 7), ([0] * 7, [27] * 7),
+            ]),
             patch.object(session.time, "sleep"),
             patch("builtins.print") as output,
             patch("builtins.input") as ask,
         ):
-            session.align_trial(cfg, object())
-            self.assertEqual(read.call_count, 4)
+            session.align_trial(cfg, object(), "can0")
+            self.assertEqual(read.call_count, 6)
             ask.assert_not_called()
         messages = [call.args[0] for call in output.call_args_list]
         row = json.loads(messages[1].split(" ", 1)[1])["rows"][4]
         self.assertAlmostEqual(row["delta"], -3.7)
         self.assertTrue(row["outside"])
-        self.assertEqual(messages[2:], ["ET_ALIGN_WAIT feedback", "ET_ALIGN_WAIT steady"])
+        self.assertEqual(messages[2:4], ["ET_ALIGN_WAIT feedback", "ET_ALIGN_WAIT steady"])
+        follower, hot = (json.loads(message.split(" ", 1)[1]) for message in messages[4:])
+        self.assertTrue(follower["follower"])
+        self.assertTrue(follower["rows"][3]["outside"])
+        self.assertEqual(follower["rows"][3]["actual"], -4.43)
+        self.assertEqual(hot["peak_temp"], 50)
+
+    def test_follower_preflight_sends_status_queries_only(self):
+        import equipment
+
+        frame = struct.Struct("=IB3x8s")
+        with patch.object(equipment.socket, "socket") as open_socket, patch.object(equipment.select, "select") as wait:
+            bus = open_socket.return_value.__enter__.return_value
+            wait.side_effect = [([], [], [])] + [([bus], [], [])] * 7
+            bus.recv.side_effect = [
+                frame.pack(16 + sid, 8, bytes((sid, 0x80, 0, 0, 0, 0, 25, 27)))
+                for sid in range(1, 8)
+            ]
+            angles, temperatures = equipment.disabled_yam_snapshot("can0")
+            self.assertLess(max(map(abs, angles)), 0.02)
+            self.assertEqual(temperatures, [27] * 7)
+            self.assertEqual(
+                [frame.unpack(call.args[0]) for call in bus.send.call_args_list],
+                [(0x7FF, 8, bytes((sid, 0, 0xCC, 0, 0, 0, 0, 0))) for sid in range(1, 8)],
+            )
 
     def test_aliases(self):
         from equipment import unique_ports

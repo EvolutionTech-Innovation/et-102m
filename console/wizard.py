@@ -378,7 +378,7 @@ class Wizard:
         if part.startswith(("ET_ALIGN ", "ET_ALIGN_WAIT ")):
             if self.action != "trial" or self.enabled or self.prompt or self.stopping or self.cancelled:
                 return True
-            if part in ("ET_ALIGN_WAIT steady", "ET_ALIGN_WAIT feedback"):
+            if part in ("ET_ALIGN_WAIT steady", "ET_ALIGN_WAIT feedback", "ET_ALIGN_WAIT follower_feedback"):
                 self.alignment = dict(reason=part.split()[1], rows=[], close=False)
             else:
                 try:
@@ -389,7 +389,11 @@ class Wizard:
                                 type(r[k]) not in (int, float) or not math.isfinite(r[k])
                                 for k in ("actual", "target", "delta")) for r in rows)):
                         return True
-                    self.alignment = dict(reason="pose", rows=rows, close=data["close"])
+                    peak = data.get("peak_temp") if data.get("follower") is True else None
+                    if data.get("follower") is True and (type(peak) is not int or not 0 <= peak <= 255):
+                        return True
+                    self.alignment = dict(reason="follower" if peak is not None else "pose",
+                                          rows=rows, close=data["close"], peak_temp=peak)
                 except (TypeError, ValueError, KeyError, OverflowError):
                     return True
             self.state = "aligning"
@@ -500,7 +504,6 @@ class Wizard:
         if self.tail.strip():
             self.lines.append(self.tail.strip()[:640])
         self.prompt = None
-        self.alignment = None
         self.active = False
         self.control = self.control_nonce = self.pending = ""
         if self.state == "parking" and not self.parked:
@@ -521,6 +524,8 @@ class Wizard:
             self.error = "Unexpected controller exit. Review the local log."
         else:
             self.state = "done"
+        if self.state != "error":
+            self.alignment = None
 
     def _watch(self, args):
         master = slave = None

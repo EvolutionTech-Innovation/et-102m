@@ -21,7 +21,7 @@ mkdir -m 700 "$HOME"
 dpkg-deb -R "$deb" "$stage/root"
 cd "$stage/root"
 test "$(dpkg-deb -f "$deb" Package)" = et102m
-test "$(dpkg-deb -f "$deb" Version)" = '1.0.0~rc7-1'
+test "$(dpkg-deb -f "$deb" Version)" = '1.0.0~rc8-1'
 test "$(dpkg-deb -f "$deb" Architecture)" = amd64
 dpkg-deb -f "$deb" Depends | grep -Fq 'pkexec | policykit-1'
 dpkg-deb -f "$deb" Depends | grep -Fq 'libgfortran5'
@@ -33,7 +33,7 @@ fi
 app="$PWD/opt/evolution-tech/et-102m"
 profile="$app/profiles/$osver"
 cd "$app"
-test "$(cat VERSION)" = '1.0.0~rc7-1'
+test "$(cat VERSION)" = '1.0.0~rc8-1'
 test "$(cat profiles/22.04/PYTHON_VERSION)" = 3.10
 test "$(cat profiles/24.04/PYTHON_VERSION)" = 3.12
 test "$(cat "$profile/PYTHON_VERSION")" = "$abi"

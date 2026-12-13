@@ -4,8 +4,12 @@ import contextlib
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
+import select
+import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -128,6 +132,47 @@ def stable(leader):
     if any(a["button_raw"] is not None and abs(a["button_raw"] - 180) <= 5 for a in arr):
         raise UnsteadyCapture("Unlock ID 7 before capturing.")
     return arr[-1]
+
+
+class YAMFeedbackUnavailable(RuntimeError):
+    """No complete disabled-motor snapshot was available for preflight."""
+
+
+def disabled_yam_snapshot(channel):
+    """Read seven DaMiao status frames without enabling or commanding a motor."""
+    frame = struct.Struct("=IB3x8s")
+    position, temperature = [], []
+    with socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW) as bus:
+        bus.bind((channel,))
+        bus.settimeout(0.15)
+        if select.select([bus], [], [], 0.04)[0]:
+            raise YAMFeedbackUnavailable("CAN traffic already present. Finish the other controller session.")
+        for sid in range(1, 8):
+            # DaMiao refresh-status request. YAM v1 uses feedback IDs motor ID + 16.
+            request = bytes((sid, 0, 0xCC, 0, 0, 0, 0, 0))
+            bus.send(frame.pack(0x7FF, len(request), request))
+            deadline = time.monotonic() + 0.15
+            while time.monotonic() < deadline:
+                wait = max(0.0, deadline - time.monotonic())
+                if not select.select([bus], [], [], wait)[0]:
+                    break
+                can_id, length, data = frame.unpack(bus.recv(frame.size))
+                if can_id != sid + 16 or length != 8 or data[0] & 0x0F != sid:
+                    continue
+                state = data[0] >> 4
+                if state != 0:
+                    raise RuntimeError(f"YAM motor {sid} reports state {state:#x}; expected disabled.")
+                # DM4340 and DM4310 share the ±12.5 rad feedback range. Mirror
+                # the YAM v1 driver's one-turn offset when reading the folded pose.
+                angle = int.from_bytes(data[1:3], "big") * 25 / 65535 - 12.5
+                if abs(angle) > math.pi:
+                    angle -= math.copysign(2 * math.pi, angle)
+                position.append(math.degrees(angle))
+                temperature.append(max(data[6], data[7]))
+                break
+            if len(position) != sid:
+                raise YAMFeedbackUnavailable(f"No current YAM feedback from motor {sid}.")
+    return position, temperature
 
 
 def pair(args, config):
