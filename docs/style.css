@@ -165,6 +165,9 @@ details{border-top:1px solid var(--line)}summary{font-weight:550;display:flex;al
 
 #desk #wfall{color:#ffbea6;font-weight:600;margin:.7rem 0}
 
+#wshift{margin:10px 0;padding:12px 16px;white-space:pre-line;border-left:3px solid currentColor;background:rgba(255,181,68,.10);color:#ffce7f;line-height:1.55;font-weight:600}
+#wshift[data-steady="true"]{color:#7ce2c1;background:rgba(67,208,166,.09)}
+
 /* Only the storefront uses these styles. */
 #download {max-width:1040px;padding-top:clamp(35px,9vh,110px)}
 #download h2 {font-weight:500;font-size:clamp(36px,5vw,66px);line-height:1.1;letter-spacing:-.046em;margin:18px 0 clamp(32px,7vh,74px)}
