@@ -646,6 +646,9 @@ class Wizard:
             self.error = "Unexpected controller exit. Review the local log."
         else:
             self.state = "done"
+        if self.state == "error" and self.error.startswith("Targets frozen."):
+            self.error = ("Controller exited. Torque may be off. Verify support and power. "
+                          "控制已退出，可能已卸力，请核实支撑和供电。")
         if self.state != "error":
             self.alignment = None
 

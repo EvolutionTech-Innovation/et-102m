@@ -36,6 +36,14 @@ def hold_packet(angles):
     )
 
 
+class BadLeaderReply(ValueError):
+    """One unusable wire observation, never evidence of identity or a pose."""
+
+    def __init__(self, message, *, duplicate=None):
+        self.duplicate = duplicate
+        super().__init__(message)
+
+
 def read_frames(buf, ids, replies):
     """Incremental fixed-length monitor decoder. Retain incomplete frame tails."""
     signature = b"\x05\x1c\x16" + bytes([MONITOR.size])
@@ -57,9 +65,10 @@ def read_frames(buf, ids, replies):
         if sid not in ids or (raw == -235929599 and fields[7] == 0):
             continue
         if sid in replies:
-            raise ValueError(f"Duplicate ID {sid} in one reply set. Check IDs and other serial users.")
+            raise BadLeaderReply(f"Duplicate ID {sid} in one reply set. Check IDs and other serial users.",
+                                 duplicate=sid)
         if abs(raw) > 3600:
-            raise ValueError(f"ID {sid} outside the commissioned single-turn workspace.")
+            raise BadLeaderReply(f"ID {sid} outside the commissioned single-turn workspace.")
         replies[sid] = raw / 10
 
 
@@ -67,7 +76,7 @@ def level(angle):
     for value in (0, 90, 180):
         if abs(value - angle) <= 5:
             return value
-    raise ValueError("Invalid button level. Check the ID 7 button board.")
+    raise BadLeaderReply("Invalid button level. Check the ID 7 button board.")
 
 
 class Button:

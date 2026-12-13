@@ -253,7 +253,16 @@ class TestWorkerBarrier(unittest.TestCase):
     def test_real_worker_latching_gap_during_release(self):
         self.exercise(True)
 
-    def exercise(self, trial):
+    def test_daily_duplicate_requires_explicit_resume(self):
+        self.exercise(False, fault="daily")
+
+    def test_trial_chain_loss_then_duplicate_reply(self):
+        self.exercise(True, fault="chain")
+
+    def test_trial_duplicate_during_live_follow(self):
+        self.exercise(True, fault="live")
+
+    def exercise(self, trial, fault=None):
         import itertools
         import tempfile
         import threading
@@ -287,9 +296,31 @@ class TestWorkerBarrier(unittest.TestCase):
                 leader.apply_button.side_effect = lambda s: Leader.apply_button(leader, s)
                 leader.release.side_effect = lambda: Leader.release(leader)
 
+            reclicks = []
+            simulated = [0.] * 7
+            path_steps = []
             def read():
                 time.sleep(0.005)
                 i = next(ids)
+                if fault and trial:
+                    if i <= 30:
+                        return sample(i, axis=0.003*i)
+                    i -= 30
+                    from leader import read_frames
+                    from test_runtime import reply
+                    if fault == "chain" and i <= 100:
+                        raise Gap(list(range(8)) if i==2 else [4,5,6,7])
+                    if i == (101 if fault=="chain" else 1):
+                        read_frames(bytearray(reply(4,0)*2), list(range(8)), {})
+                        self.fail("Repeated ID must invalidate the entire sample")
+                    if fault=="live" and m.park.is_set() and not m.interrupts["left"].value:
+                        raise OSError("Interruption after park confirmation")
+                    if fault=="chain" and i == 102:
+                        raise OSError("Serial link not ready")
+                    return sample(i)
+                if fault=="daily" and i==1:
+                    from leader import BadLeaderReply
+                    raise BadLeaderReply("Duplicate ID 4",duplicate=4)
                 if trial and i == 2:
                     raise Gap([7])
                 return dict(sample(i), button_raw=180 if trial and i==1 else 0)
@@ -300,7 +331,7 @@ class TestWorkerBarrier(unittest.TestCase):
             robot.get_telemetry.side_effect = lambda: dict(
                 sequence=next(seq),
                 monotonic_ns=time.monotonic_ns(),
-                position=[0] * 7,
+                position=simulated[:],
                 temp_mos=[25] * 7,
                 temp_rotor=[25] * 7,
             )
@@ -309,11 +340,15 @@ class TestWorkerBarrier(unittest.TestCase):
 
             def dispatch(q):
                 if trial:
+                    if fault:
+                        simulated[:] = list(q)
+                        path_steps.append(q[0])
                     commands.append((pause.is_set(), m.park.is_set()))
                     return
                 commands.append((m.resume.value, m.release.value))
                 if len(commands) == 1:
-                    pause.set()
+                    if not fault:
+                        pause.set()
                 else:
                     stop.set()
 
@@ -322,6 +357,10 @@ class TestWorkerBarrier(unittest.TestCase):
             def peer(st):
                 nonlocal trials
                 if trial:
+                    if fault and st.get("state")=="return_wait" and st.get("return_ready"):
+                        self.assertNotEqual(m.ack["left"].value,m.interrupts["left"].value)
+                        reclicks.append(m.interrupts["left"].value)
+                        m.ack["left"].value = reclicks[-1]
                     if st.get("trial_action"):
                         committed.append(st["trial_action"])
                         m.trial_request.value = st["trial_epoch"] * (-1 if committed[-1]=="unlock" else 1)
@@ -382,6 +421,18 @@ class TestWorkerBarrier(unittest.TestCase):
                     watchdog.join()
             if trial:
                 self.assertEqual(exits, [0], stats)
+                if fault:
+                    self.assertEqual(["park"], committed, stats)
+                    self.assertTrue(stats.get("at_entry"))
+                    self.assertFalse(stats.get("ready_before_return"))
+                    self.assertEqual((False,False), commands[0])
+                    self.assertTrue(all(not paused and park for paused,park in commands[31:]))
+                    self.assertGreater(abs(path_steps[30]), 0.07)
+                    self.assertAlmostEqual(path_steps[-1], 0., places=4)
+                    self.assertEqual(reclicks, [1] if fault=="live" else [])
+                    self.assertGreaterEqual(stats.get("leader_bad_reads",0),1)
+                    self.assertEqual(stats.get("last_duplicate_id"),4)
+                    return
                 self.assertEqual(["unlock","park"], committed, stats)
                 self.assertTrue(stats.get("at_entry"))
                 self.assertFalse(stats.get("ready_before_return"))
@@ -603,6 +654,40 @@ class TestReturnGuard(unittest.TestCase):
         self.assertTrue(return_blocked(self.motion))
         self.assertEqual(self.g.counter.value,2)
         self.leader.send.assert_not_called()
+
+    def test_duplicate_during_return_requires_new_confirmation(self):
+        from leader import read_frames
+        from test_runtime import reply
+        from session import return_blocked
+        from unittest.mock import Mock
+        self.leader.read.side_effect = lambda: read_frames(bytearray(reply(4,0)*2),range(8),{})
+        self.assertFalse(self.tick())
+        self.assertTrue(return_blocked(self.motion))
+        self.assertFalse(self.st["return_ready"])
+        self.leader.read.side_effect = OSError("Serial disconnected")
+        self.assertFalse(self.tick())
+        self.leader.read.side_effect = [sample(n) for n in range(4)]
+        for _ in range(3):
+            self.assertFalse(self.tick())
+        self.assertTrue(self.st["return_ready"])
+        self.assertTrue(return_blocked(self.motion))
+        self.motion.ack["right"].value = self.g.counter.value
+        self.assertTrue(self.tick())
+
+    def test_malformed_reply_does_not_hide_hardware_fault(self):
+        from session import read_live, LeaderReadFault
+        from leader import BadLeaderReply, Gap
+        self.leader.read.side_effect = BadLeaderReply("bad data",duplicate=5)
+        with self.assertRaises(LeaderReadFault):
+            read_live(self.leader,self.st)
+        self.assertEqual(self.st["last_duplicate_id"],5)
+        self.leader.read.side_effect = Gap([7])
+        with self.assertRaises(Gap) as caught:
+            read_live(self.leader,self.st)
+        self.assertEqual(caught.exception.missing,[7])
+        self.leader.read.side_effect = RuntimeError("identity changed")
+        with self.assertRaisesRegex(RuntimeError,"identity changed"):
+            read_live(self.leader,self.st)
 
     def test_tracking_fault_during_return_wait_still_aborts(self):
         self.st["command"][0]=1.

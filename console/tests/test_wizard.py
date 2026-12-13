@@ -312,7 +312,10 @@ class WizardTest(unittest.TestCase):
         snap = self.wait("paused")
         self.assertTrue(snap["active"])
         self.w.submit(dict(action="stop", id=snap["id"]))
-        self.assertIn("frozen", self.wait("error")["error"])
+        stopped = self.wait("error")
+        self.assertFalse(stopped["active"])
+        self.assertIn("Torque may be off", stopped["error"])
+        self.assertNotIn("Targets frozen", stopped["error"])
 
     def test_expiry_never_enables(self):
         with patch.dict(wizard.EXPIRY, enable=0.12):

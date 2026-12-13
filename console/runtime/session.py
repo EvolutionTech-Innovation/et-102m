@@ -31,7 +31,7 @@ from equipment import (
     save,
     stable,
 )
-from leader import Gap, Leader, level, status
+from leader import BadLeaderReply, Gap, Leader, level, status
 from mapping import DAILY_ENTRY_DEG, FOLD_CAP_DEG, PAIR_TOLERANCE_DEG, YAM_START_DEG, follower_reference
 from mapping import ChangedDuringGap, FollowerTarget, ResumeCheck, pose_rows, vector
 from motion import ActionToken, ParkTrajectory
@@ -123,10 +123,33 @@ class ReturnInterrupt(RuntimeError):
     """Recoverable operator interlock. Never re-start a trajectory automatically."""
 
 
-def read_return_input(leader, last):
+class LeaderReadFault(Gap):
+    """Reject this observation and require fresh, operator-confirmed recovery."""
+
+
+def read_live(leader, st):
+    # Only wrap the established input link. Never reinterpret CAN, identity,
+    # tracking, thermal, actuator or start-up errors as leader packet loss.
+    try:
+        return leader.read()
+    except Gap:
+        raise
+    except (BadLeaderReply, OSError) as exc:
+        if st is not None:
+            st["leader_bad_reads"] = st.get("leader_bad_reads", 0) + 1
+            st["last_bad_read"] = str(exc)[:160]
+            if isinstance(exc, BadLeaderReply) and exc.duplicate is not None:
+                st["last_duplicate_id"] = exc.duplicate
+            st.update(angles_deg=[], received=[], button="unknown")
+        if isinstance(exc, OSError):
+            time.sleep(0.01)  # An unplugged serial descriptor may fail immediately.
+        raise LeaderReadFault([]) from exc
+
+
+def read_return_input(leader, last, st=None):
     if leader.goal is not None or leader.decoder.locked:
         raise RuntimeError("Unlock the leader before returning")
-    sample = leader.read()  # Monitor the switch without actuating any leader joint.
+    sample = read_live(leader, st)  # Monitor the switch without actuating any leader joint.
     before, after = last["button_raw"], sample["button_raw"]
     if (before is None) != (after is None):
         raise RuntimeError("Leader button identity changed during return")
@@ -157,7 +180,7 @@ class ReturnGuard:
     def check(self, leader, last, st, actual):
         reason = None
         try:
-            s = read_return_input(leader, last)
+            s = read_return_input(leader, last, st)
         except ReturnInterrupt:
             reason = "button"
             st["button"] = "locked"
@@ -216,7 +239,7 @@ class TrialReturnCheck:
     def observe(self, leader, previous, st, actual):
         st.update(state="paused", trial_action="", ready_before_return=False, parked=False)
         try:
-            sample = leader.read()
+            sample = read_live(leader, st)
         except Gap:
             st["trial_reason"] = "feedback"
             st["button"] = "missing" if 7 in st.get("missing", []) else "unknown"
@@ -549,7 +572,7 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
                     time.sleep(0.01)
                 else:
                     try:
-                        sample = leader.read()
+                        sample = read_live(leader, st)
                     except Gap as exc:
                         reason = str(exc)
                     else:
@@ -592,7 +615,7 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
                 time.sleep(0.02)
             else:
                 try:
-                    sample = (leader.read() if control.last else
+                    sample = (read_live(leader, st) if control.last else
                               startup_capture(watch, stopping,
                                               monitor=lambda: read_yam(robot, st)))
                     if not control.last:
@@ -668,6 +691,12 @@ def worker(side, cfg, channel, trial, stop, run, pause, ready, powered, pipe, pa
                                 last_grip = None
                         else:
                             last_grip = None
+                except LeaderReadFault:
+                    # Never classify ambiguous frames as an ordinary auto-retry.
+                    if not control.last or "command" not in st:
+                        raise
+                    st.update(state="paused", error=st["last_bad_read"])
+                    pause.set()
                 except ChangedDuringGap as exc:
                     st.update(state="paused", error=str(exc))
                     pause.set()
@@ -862,7 +891,7 @@ def start(mode, selected, config, *, expected_channels=None, recalibrate=False):
         log(
             "Confirm the displayed pairs. Park and support both arms, clear travel, keep E-stop in reach."
         )
-        log("RC24 adaptive following up to 1.6 rad/s. Keep still until FOLLOWING. Start with small movements.")
+        log("RC25 adaptive following up to 1.6 rad/s. Keep still until FOLLOWING. Start with small movements.")
         # Load the shutdown driver before enable so a missing dependency or
         # slow first import cannot block shutdown after physical motion.
         from i2rt.motor_drivers import dm_driver

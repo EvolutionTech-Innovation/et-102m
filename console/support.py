@@ -270,7 +270,7 @@ def snapshot():
                         "received",
                         "missing",
                         "missing_counts",
-                        "last_missing_group",
+                        "last_missing_group", "leader_bad_reads", "last_duplicate_id", "last_bad_read",
                         "samples",
                         "angles_deg",
                         "button",

@@ -188,7 +188,7 @@
    open:T('3 / 4   Open the handle fully.','3 / 4   将手柄完全张开。'),
    reclose:T('4 / 4   Close the handle again.','4 / 4   再次完全合拢手柄。'),
    save:T('Type '+s+' to replace this side’s pairing. A new trial will be required.','输入 '+s+' 保存并替换这一侧的配对。保存后须重新试动。'),
-   enable:T('RC24 adaptive following up to 1.6 rad/s. Keep both arms folded and still through startup. Begin with small movements. ','RC24 跟随上限已调高到 1.6 rad/s。启动时主从臂保持摆正静止，开始跟随后先小幅试动。')+T('Check the actual devices below. Clear all motion paths and both grippers. A trained operator must be at the physical stop. Type ENABLE to apply power and cycle the gripper(s).','逐项核对下方实际设备。现场人员守在实体急停旁，确认运动范围和夹爪清空。输入 ENABLE 后会使能电机，夹爪将自动开合。'),
+   enable:T('RC25 adaptive following up to 1.6 rad/s. Keep both arms folded and still through startup. Begin with small movements. ','RC25 跟随上限已调高到 1.6 rad/s。启动时主从臂保持摆正静止，开始跟随后先小幅试动。')+T('Check the actual devices below. Clear all motion paths and both grippers. A trained operator must be at the physical stop. Type ENABLE to apply power and cycle the gripper(s).','逐项核对下方实际设备。现场人员守在实体急停旁，确认运动范围和夹爪清空。输入 ENABLE 后会使能电机，夹爪将自动开合。'),
    pass:T('Confirm the correct side, all directions, full grip movement, hold if fitted, and torque off. Type PASS only after verifying the physical result. Otherwise cancel.','现场确认左右、各轴方向、夹爪开合、悬停（如有）及停机卸力。全部符合才输入 PASS，否则取消。')
   })[key]||'';
  }
@@ -325,7 +325,7 @@
     tracking:T('Follower position differs from the held target. Verify support.','从臂偏离保持位置，请核实支撑。'),
     steady:T('Keep the leader still while readings settle.','请稳住主臂，正在复核连续回包。'),
     ready:T('Feedback restored. Following stays paused. Motors may still be powered.','已连续收到回包。跟随仍暂停，电机可能仍在出力。')
-  })[reason]||T('Waiting for fresh leader feedback.','等待主臂完整回包。')):st.state==='paused'&&isRun(st.action)&&!controlKey?
+  })[reason]||T('Leader feedback lost. Following is paused. Verify support and power. Return requires fresh input and confirmation.','主臂反馈中断，跟随暂停。请核实支撑和供电，回包稳定后需重新确认回位。')):st.state==='paused'&&isRun(st.action)&&!controlKey?
      T('Support the arms and check the connection. Realign the arms and restore the previous handle opening and hold button state. Resume appears after alignment is verified.',
        '请托稳机械臂、排查连接，重新对齐主从臂。将手柄开度和悬停按键恢复到暂停前的状态。控制器确认对齐后才会显示恢复按钮。'):'';
   const checking=active()&&st.state==='aligning'&&hasPower&&!failCount;
@@ -394,6 +394,8 @@
    if(d.startup_settled)t+=T(' · leader settled after retry ',' · 主臂已自动等稳 ')+d.startup_settled;
    if(d.return_skipped)t+=T(' · delayed return steps skipped ',' · 回位延迟跳帧 ')+d.return_skipped;
    if(d.switch_recovered)t+=T(' · switch rechecked ',' · 悬停信号复核恢复 ')+d.switch_recovered;
+   if(d.leader_bad_reads)t+=T(' · rejected leader reads ',' · 主臂异常读取 ')+d.leader_bad_reads;
+   if(Number.isInteger(d.last_duplicate_id))t+=T(' · last duplicate ID ',' · 最近重复回包 ID ')+d.last_duplicate_id;
    if(d.missing?.length)t+=T(' · missing now ',' · 当前缺失 ')+d.missing.join(', ');
    if(Array.isArray(d.limited_axes)&&d.limited_axes.length)t+='   '+T('At limit ','到达行程边界 ')+d.limited_axes.map(i=>'J'+(i+1)).join(', ');
    const recoveries=(d.recovered||0)+(d.startup_recoveries||0);

@@ -1,12 +1,18 @@
-# ET-102M · RC24
+# ET-102M · RC25
 
-**Prerelease for supervised evaluation** · Ubuntu Desktop 22.04 / 24.04 · x86-64 · Package `1.0.0~rc24-2`
+**Prerelease for supervised evaluation** · Ubuntu Desktop 22.04 / 24.04 · x86-64 · Package `1.0.0~rc25-1`
 
 [Installation guide](https://evolutiontech-innovation.github.io/et-102m/#download) · [Interactive demo](https://evolutiontech-innovation.github.io/et-102m/#yam) · [Operator guide](https://evolutiontech-innovation.github.io/et-102m/#guide)
 
-RC24 updates the local ET-102M console for single and dual YAM setups. Use **Pairing & trial** to commission each side first. This build targets one or two standard I2RT YAM v1 followers with linear DM4310 grippers.
+RC25 updates the local ET-102M console for single and dual YAM setups. Use **Pairing & trial** to commission each side first. This build targets one or two standard I2RT YAM v1 followers with linear DM4310 grippers.
 
-## Ubuntu revision 2
+## Engineering review only · Do not deploy
+
+RC24 was withdrawn after a field test showed that a duplicate leader reply during a link interruption could terminate the worker and release follower torque. RC25 tests a fix using simulated feedback. It does not guarantee physical support or return on disconnection. Do not install on working or customer equipment pending supervised acceptance.
+
+RC24 已撤回。主臂断连期间的重复回包会让控制进程退出，从臂可能失去支撑。RC25 是离线回归候选版，尚未验证实机断线后的保持和回位，暂停现场和客户部署。
+
+## RC24 Ubuntu revision 2
 
 One damaged frame in the local and offline leader preview has been restored. The control logic is unchanged from the RC24 evaluation build. The grip calibration step now explains the 70% target. Check the grip response with empty jaws before handling fragile items. Physical acceptance is pending.
 
@@ -71,7 +77,7 @@ A single-arm trial paused by missing input continues reading the leader. Once fe
 
 ## Visual preview and official edition
 
-- The product website uses the interactive WebGL leader and YAM models. The RC24 local console and downloadable offline demo use prerendered illustrations. Actual measurements appear in the local console as numbers.
+- The product website uses the interactive WebGL leader and YAM models. The RC25 local console and downloadable offline demo use prerendered illustrations. Actual measurements appear in the local console as numbers.
 - The download is available without an account. New Evolution Tech preview imagery is licensed for noncommercial evaluation and for commercial use with purchased genuine ET-102M equipment. Earlier Apache-2.0 rights and upstream licenses continue to apply. See the included ET-102M-Terms.txt.
 - The package continues to include MIT-licensed I2RT YAM runtime and simulation assets.
 
@@ -79,7 +85,7 @@ A single-arm trial paused by missing input continues reading the leader. Once fe
 
 **Do not use Stop now for a routine return.** An unsupported arm can fall when torque is removed. In RC12 and earlier, the guided trial has no automatic return. Park on a suitable support before ending it.
 
-RC24 offers **Return and stop** in the local guided trial. Release hold, remove the payload, clear the full path and verify mechanical support at the measured starting pose. Confirm on site. The selected YAM returns its six joints, keeps the jaw opening and then releases torque. Hold, stale feedback or a paused trial can make return unavailable. A fault or a direct stop can interrupt the return and remove torque. Keep clear. Never try to catch a falling arm. Return alone cannot pass the trial. Complete all checks, including the supported folded pose, before returning and confirm shutdown before typing PASS.
+RC25 offers **Return and stop** in the local guided trial. Release hold, remove the payload, clear the full path and verify mechanical support at the measured starting pose. Confirm on site. The selected YAM returns its six joints, keeps the jaw opening and then releases torque. Hold, stale feedback or a paused trial can make return unavailable. A fault or a direct stop can interrupt the return and remove torque. Keep clear. Never try to catch a falling arm. Return alone cannot pass the trial. Complete all checks, including the supported folded pose, before returning and confirm shutdown before typing PASS.
 
 ## Session controls
 
@@ -96,7 +102,7 @@ The offline suite covers Python 3.10 and 3.12, MuJoCo simulation and browser ses
 
 ## Install
 
-Download `et102m-ubuntu-amd64.deb` and `SHA256SUMS` from the [public release](https://github.com/EvolutionTech-Innovation/et-102m/releases/tag/et102m-v1.0.0-rc24-ubuntu2). Keep both files in the same folder and run the following there with an internet connection.
+Download `et102m-ubuntu-amd64.deb` and `SHA256SUMS` from the [public release](https://github.com/EvolutionTech-Innovation/et-102m/releases/tag/et102m-v1.0.0-rc25-ubuntu1). Keep both files in the same folder and run the following there with an internet connection.
 
 ```bash
 sha256sum -c SHA256SUMS && sudo apt install ./et102m-ubuntu-amd64.deb
@@ -104,13 +110,13 @@ sha256sum -c SHA256SUMS && sudo apt install ./et102m-ubuntu-amd64.deb
 
 Open **ET-102M** from Applications. Launching the console sends no motion commands.
 
-The package SHA-256 is published in the release assets. RC24 has no publisher signature.
+The package SHA-256 is published in the release assets. RC25 has no publisher signature.
 
 ## 中文
 
-RC24 仍待实机验收。跟随指令上限根据从臂反馈从 1.0 调至最高 1.6 rad/s，回位仍为最高 0.35 rad/s。日常启动允许相对基准偏差 8°，YAM 回折范围为 12°，每侧对齐等待延长到 180 秒。短时缺包后，满足反馈条件才允许最多 10° 的主臂位移。回位暂停期间电机仍可能带力，确认支撑和路径后才能继续。
+RC25 仍待实机验收。跟随指令上限根据从臂反馈从 1.0 调至最高 1.6 rad/s，回位仍为最高 0.35 rad/s。日常启动允许相对基准偏差 8°，YAM 回折范围为 12°，每侧对齐等待延长到 180 秒。短时缺包后，满足反馈条件才允许最多 10° 的主臂位移。回位暂停期间电机仍可能带力，确认支撑和路径后才能继续。
 
-官网用网格实时渲染。RC24 安装包和离线演示继续用多角度预渲染图，保留关节和线缆定位。新版自有主臂素材可非商用试用，购买正版硬件的客户可搭配所购设备商用。原软件开源许可继续有效。本机控制台包含「日常遥操」，支持中断后对齐恢复、回位并停机和直接停机。Ubuntu 22.04 / 24.04 桌面版（x86-64）共用同一安装包。完整桌面安装、升级和实机验收仍需现场确认。
+官网用网格实时渲染。RC25 安装包和离线演示继续用多角度预渲染图，保留关节和线缆定位。新版自有主臂素材可非商用试用，购买正版硬件的客户可搭配所购设备商用。原软件开源许可继续有效。本机控制台包含「日常遥操」，支持中断后对齐恢复、回位并停机和直接停机。Ubuntu 22.04 / 24.04 桌面版（x86-64）共用同一安装包。完整桌面安装、升级和实机验收仍需现场确认。
 
 首次试动按侧测量回折基准，现场验收通过后保存。试动已采用正式行程和速度，请先小幅操作。检查主臂时若安装了悬停按钮，可间隔 2 秒短按两次，按侧查看类型建议。长按可能造成误判，检查不会自动改写配置。日常遥操无需重复此步骤。
 
